@@ -1,5 +1,5 @@
 // Bump this when you deploy changes you need every user to pick up immediately.
-const CACHE_NAME = 'ingichka-taxi-v2';
+const CACHE_NAME = 'ingichka-taxi-v3';
 
 // NOTE: `_redirects` is a hosting config file and is not served publicly (404),
 // which made cache.addAll() reject and the service worker never installed.
