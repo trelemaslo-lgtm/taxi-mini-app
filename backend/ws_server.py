@@ -191,10 +191,13 @@ async def handler(ws: WebSocketServerProtocol):
         try:
             if ws in SOCKET_USER:
                 uid = SOCKET_USER.get(ws)
-                if uid and uid in ONLINE:
+                # only drop the user if this socket is still their active one
+                # (after a reconnect ONLINE[uid] points to the new socket)
+                if uid and ONLINE.get(uid) is ws:
                     ONLINE.pop(uid, None)
                 SOCKET_USER.pop(ws, None)
-                LAST_SEEN[uid] = now()
+                if uid:
+                    LAST_SEEN[uid] = now()
         except:
             pass
 

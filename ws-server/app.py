@@ -73,16 +73,23 @@ async def ws_endpoint(ws: WebSocket):
                 continue
 
             if t == "typing":
-                await broadcast({
+                payload = {
                     "type":"typing",
                     "chat_id": str(data.get("chat_id","")),
                     "uid": uid,
+                    "from": uid,
                     "status": str(data.get("status","on")),
                     "ts": int(now())
-                }, exclude=uid)
+                }
+                to_uid = str(data.get("to","")).strip()
+                # send only to the chat partner instead of every connected user
+                if to_uid:
+                    await send_to(to_uid, payload)
+                else:
+                    await broadcast(payload, exclude=uid)
                 continue
 
-            if t == "message":
+            if t in ("message", "chat"):
                 to_uid = str(data.get("to","")).strip()
                 text = str(data.get("text","")).strip()
                 chat_id = str(data.get("chat_id","")).strip()
@@ -113,8 +120,12 @@ async def ws_endpoint(ws: WebSocket):
             await safe_send(ws, {"type":"error","message":"unknown type"})
 
     except WebSocketDisconnect:
-        connections.pop(uid, None)
-        await broadcast({"type":"presence","uid":uid,"status":"offline"})
-    except:
-        connections.pop(uid, None)
-        await broadcast({"type":"presence","uid":uid,"status":"offline"})
+        pass
+    except Exception:
+        pass
+    finally:
+        # If the same user reconnected (new tab / reload), connections[uid] already
+        # points to the NEW socket; removing it here would make them look offline.
+        if connections.get(uid) is ws:
+            connections.pop(uid, None)
+            await broadcast({"type":"presence","uid":uid,"status":"offline"})

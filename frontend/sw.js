@@ -1,10 +1,13 @@
-const CACHE_NAME = 'ingichka-taxi-v1';
+// Bump this when you deploy changes you need every user to pick up immediately.
+const CACHE_NAME = 'ingichka-taxi-v2';
+
+// NOTE: `_redirects` is a hosting config file and is not served publicly (404),
+// which made cache.addAll() reject and the service worker never installed.
 const STATIC_ASSETS = [
   './',
   './index.html',
   './style.css',
-  './app.js',
-  './_redirects'
+  './app.js'
 ];
 
 self.addEventListener('install', (event) => {
@@ -23,34 +26,47 @@ self.addEventListener('activate', (event) => {
   self.clients.claim();
 });
 
+function putInCache(req, res) {
+  // Only cache good, same-origin or CORS responses (never errors or opaque ones)
+  if (!res || !res.ok || res.type === 'opaque') return;
+  const clone = res.clone();
+  caches.open(CACHE_NAME).then((cache) => cache.put(req, clone));
+}
+
 self.addEventListener('fetch', (event) => {
   const req = event.request;
-
   if (req.method !== 'GET') return;
 
-  // API calls: network-first with cache fallback
-  if (req.url.includes('/api/')) {
+  const url = new URL(req.url);
+  const sameOrigin = url.origin === self.location.origin;
+
+  // API calls: network-first with cache fallback (offline feed)
+  if (url.pathname.includes('/api/')) {
     event.respondWith(
       fetch(req)
-        .then((res) => {
-          const clone = res.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(req, clone));
-          return res;
-        })
+        .then((res) => { putInCache(req, res); return res; })
         .catch(() => caches.match(req))
     );
     return;
   }
 
-  // Static/content: cache-first then network
+  // Our own pages/scripts/styles: network-first so new deploys reach users,
+  // cache only as an offline fallback (cache-first kept users on old app.js).
+  if (sameOrigin) {
+    event.respondWith(
+      fetch(req)
+        .then((res) => { putInCache(req, res); return res; })
+        .catch(() => caches.match(req).then((cached) =>
+          cached || (req.mode === 'navigate' ? caches.match('./index.html') : undefined)))
+    );
+    return;
+  }
+
+  // Third-party static files (Leaflet, map tiles): cache-first
   event.respondWith(
     caches.match(req).then((cached) => {
       if (cached) return cached;
-      return fetch(req).then((res) => {
-        const clone = res.clone();
-        caches.open(CACHE_NAME).then((cache) => cache.put(req, clone));
-        return res;
-      });
+      return fetch(req).then((res) => { putInCache(req, res); return res; });
     })
   );
 });
