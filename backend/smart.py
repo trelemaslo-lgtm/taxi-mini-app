@@ -97,7 +97,9 @@ def approve(tg, phone, driver):
 
 
 def bind_verified(tg, phone):
-    """Bind a Telegram-signed number as a passenger. Never takes over another account's number."""
+    """Bind a Telegram-signed number; the user picks passenger or driver freely.
+
+    Never takes over another account's number, and never reopens a driver role an admin closed."""
     canonical = canonical_phone(phone)
     with db.get_conn() as conn:
         conn.execute("BEGIN IMMEDIATE")
@@ -106,7 +108,7 @@ def bind_verified(tg, phone):
         if existing:
             same = len(existing)==1 and existing[0]["telegram_id"]==tg and existing[0]["canonical"]==canonical
             return dict(existing[0]) if same else None
-        conn.execute("INSERT INTO account_bindings VALUES(?,?,?,0,?)", (tg,phone,canonical,db.now_ts()))
+        conn.execute("INSERT INTO account_bindings VALUES(?,?,?,1,?)", (tg,phone,canonical,db.now_ts()))
         conn.execute("DELETE FROM binding_requests WHERE telegram_id=?", (tg,))
         return dict(conn.execute("SELECT * FROM account_bindings WHERE telegram_id=?", (tg,)).fetchone())
 
