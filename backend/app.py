@@ -104,7 +104,7 @@ ACTOR_FIELDS = {
     "api_ads_create":"phone", "api_ads_seats":"phone", "api_ads_delete":"phone",
     "api_orders_create":"client_phone","api_orders_respond":"driver_phone",
     "api_offer_decision":"client_phone","api_orders_status":"actor_phone","api_orders_cancel":"actor_phone",
-    "api_donate":"phone","api_driver_review":"reviewer_phone","api_favorites_toggle":"user_phone",
+    "api_donate":"phone","api_orders_rate":"actor_phone","api_favorites_toggle":"user_phone",
     "api_reports_create":"reporter_phone","api_booking_create":"client_phone",
     "api_route_subscribe":"user_phone","api_support_ticket_create":"user_phone"
 }
@@ -193,12 +193,9 @@ def api_account_request():
 
 @app.post("/api/account/contact")
 def api_account_contact():
-    """Bind the number Telegram itself signed for this user. Driver rights still need an admin."""
+    """Bind the number Telegram itself signed for this user."""
     data=request.get_json(force=True)
     if not isinstance(data,dict) or not isinstance(data.get("contact"),str):
-        return jsonify(ok=False,error="invalid_contact"),400
-    driver=data.get("driver_requested",False)
-    if type(driver) is not bool:
         return jsonify(ok=False,error="invalid_contact"),400
     ok,_,fields=verify_telegram_signature(data["contact"],os.environ.get("TELEGRAM_BOT_TOKEN","").strip(),600)
     try:
@@ -214,8 +211,6 @@ def api_account_contact():
     account=smart.bind_verified(g.tg,"+"+phone)
     if not account:
         return jsonify(ok=False,error="binding_conflict"),409
-    if driver and not account["driver_allowed"]:
-        smart.request_binding(g.tg,account["phone"],True)
     return jsonify(ok=True,binding=account)
 
 
@@ -358,7 +353,8 @@ def api_ads_list():
     ads = db.list_ads()
     # attach points + views
     for a in ads:
-        a["points"] = db.get_user_stats(a["phone"])["points"]
+        stats = db.get_user_stats(a["phone"])
+        a.update({k: stats[k] for k in ("points", "rating", "ratings_count")})
         a["views"] = db.count_views_for_ad(a["id"])
         a["verified"] = bool(a["role"]=="driver" and smart.driver_verified(a["phone"]))
     return jsonify(ads)
@@ -432,7 +428,8 @@ def api_ads_get(ad_id):
     if not ad:
         return jsonify({"ok": False, "error": "not_found"}), 404
 
-    ad["points"] = db.get_user_stats(ad["phone"])["points"]
+    stats = db.get_user_stats(ad["phone"])
+    ad.update({k: stats[k] for k in ("points", "rating", "ratings_count")})
     ad["views"] = db.count_views_for_ad(ad_id)
     return jsonify(ad)
 
@@ -547,8 +544,10 @@ def api_orders_list():
     with db.get_conn() as conn:
         kinds={r["order_id"]:r["kind"] for r in conn.execute("SELECT order_id,kind FROM smart_rides")}
         accepted={r["order_id"] for r in conn.execute("SELECT DISTINCT order_id FROM order_events WHERE event_type='accepted'")}
+    given=db.ratings_given(phone)
     for row in rows:
         row["service_kind"]=kinds.get(row["id"],"ride")
+        row["my_rating"]=given.get(row["id"])
         if row["client_phone"]!=phone and (row["status"] in ("pending","offered") or (row["status"]=="canceled" and row["id"] not in accepted)):
             row["client_phone"]=""
             row["client_name"]=""
@@ -614,6 +613,18 @@ def api_orders_status(order_id):
     if not order:
         return jsonify({"ok": False, "error": "not_found_or_invalid_status"}), 404
     return jsonify({"ok": True, "order": order})
+
+
+@app.post("/api/orders/<order_id>/rate")
+def api_orders_rate(order_id):
+    data = request.get_json(force=True) or {}
+    rating = data.get("rating")
+    if type(rating) is not int or not 1 <= rating <= 5:
+        return jsonify(ok=False,error="invalid_rating"),400
+    stats = db.rate_order(order_id, str(data.get("actor_phone","")).strip(), rating)
+    if not stats:
+        return jsonify(ok=False,error="ride_not_finished"),409
+    return jsonify(ok=True,rating=stats["rating"],ratings_count=stats["ratings_count"])
 
 
 @app.post("/api/orders/<order_id>/cancel")
@@ -738,24 +749,16 @@ def api_daily_deal_set():
 @app.get("/api/drivers/top")
 def api_top_drivers():
     limit = int(request.args.get("limit", "10"))
-    return jsonify({"ok": True, "drivers": db.top_drivers(limit=limit)})
+    drivers = db.top_drivers(limit=limit)
+    for d in drivers:
+        stats = db.get_user_stats(d["phone"])
+        d.update(rating=stats["rating"], ratings_count=stats["ratings_count"])
+    return jsonify({"ok": True, "drivers": drivers})
 
 
 @app.get("/api/drivers/<path:phone>/profile")
 def api_driver_profile(phone):
     return jsonify({"ok": True, "profile": db.get_driver_profile(phone)})
-
-
-@app.post("/api/drivers/<path:phone>/review")
-def api_driver_review(phone):
-    data = request.get_json(force=True) or {}
-    reviewer_phone = str(data.get("reviewer_phone", "")).strip()
-    rating = int(data.get("rating", 0))
-    comment = str(data.get("comment", "")).strip()
-    if not reviewer_phone or not rating:
-      return jsonify({"ok": False, "error": "missing_fields"}), 400
-    row = db.add_review(phone, reviewer_phone, rating, comment)
-    return jsonify({"ok": True, "review": row})
 
 
 @app.get("/api/drivers/<path:phone>/reviews")

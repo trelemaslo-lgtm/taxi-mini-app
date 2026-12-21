@@ -326,7 +326,7 @@ def init_db() -> None:
     """)
 
     # Additive migration: NULL layout preserves count-only legacy ads.
-    for table, column in (("ads", "seat_layout"), ("bookings", "seat_ids"), ("ride_orders", "desired_price")):
+    for table, column in (("ads", "seat_layout"), ("bookings", "seat_ids"), ("ride_orders", "desired_price"), ("reviews", "order_id")):
         columns = {r["name"] for r in cur.execute(f"PRAGMA table_info({table})")}
         if column not in columns:
             cur.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
@@ -492,12 +492,6 @@ def add_like(ad_id: str, phone: str) -> bool:
       WHERE phone = ?
     """, (phone,))
 
-    # rating: 4.0 + points/50 max 5.0
-    cur.execute("SELECT points FROM user_stats WHERE phone=?", (phone,))
-    pts = cur.fetchone()["points"]
-    rating = min(5.0, 4.0 + (pts / 50.0))
-    cur.execute("UPDATE user_stats SET rating=? WHERE phone=?", (rating, phone))
-
     conn.commit()
     conn.close()
     return True
@@ -508,12 +502,15 @@ def get_user_stats(phone: str) -> Dict[str, Any]:
     conn = get_conn()
     cur = conn.cursor()
     row = cur.execute("SELECT * FROM user_stats WHERE phone=?", (phone,)).fetchone()
+    # reviews.driver_phone holds whoever was rated, driver or passenger
+    rev = cur.execute("SELECT AVG(rating) a, COUNT(*) c FROM reviews WHERE driver_phone=?", (phone,)).fetchone()
     conn.close()
     return {
         "phone": phone,
         "points": row["points"],
         "likes_count": row["likes_count"],
-        "rating": row["rating"]
+        "rating": round(rev["a"], 2) if rev["c"] else None,
+        "ratings_count": rev["c"]
     }
 
 
@@ -731,11 +728,11 @@ def get_daily_deal() -> Optional[Dict[str, Any]]:
 def get_driver_of_week() -> Optional[Dict[str, Any]]:
     conn = get_conn()
     cur = conn.cursor()
-    row = cur.execute("SELECT phone, points, rating FROM user_stats ORDER BY points DESC, rating DESC LIMIT 1").fetchone()
+    row = cur.execute("SELECT phone, points FROM user_stats ORDER BY points DESC LIMIT 1").fetchone()
     conn.close()
     if not row:
         return None
-    return {"phone": row["phone"], "points": row["points"], "rating": row["rating"]}
+    return {"phone": row["phone"], "points": row["points"], "rating": get_user_stats(row["phone"])["rating"]}
 
 
 def monetization_overview() -> Dict[str, Any]:
@@ -872,7 +869,7 @@ def change_order(order_id, where, args, updates, values, event, actor, payload="
                 after=conn.execute("SELECT client_phone,driver_phone FROM ride_orders WHERE id=?", (order_id,)).fetchone()
                 other=after["client_phone"] if actor!=after["client_phone"] else (after["driver_phone"] or before["driver_phone"])
                 titles={"offered":"Narx taklifi","accepted":"Safar tasdiqlandi","offer_declined":"Taklif rad etildi","done":"Safar yakunlandi","canceled":"Safar bekor qilindi"}
-                smart.notify(conn,other,titles[event],"Safarlarim bo‘limini tekshiring.")
+                smart.notify(conn,other,titles[event],"Safarlarim bo‘limida safarga baho bering." if event=="done" else "Safarlarim bo‘limini tekshiring.")
             if event in ("done","canceled"):
                 conn.execute("DELETE FROM ride_locations WHERE order_id=?", (order_id,))
     finally:
@@ -994,21 +991,34 @@ def recalc_driver_level_and_trust(phone: str) -> Dict[str, Any]:
     return get_driver_profile(phone)
 
 
-def add_review(driver_phone: str, reviewer_phone: str, rating: int, comment: str = "") -> Dict[str, Any]:
-    rid = f"rev_{uuid.uuid4().hex}"
-    conn = get_conn(); cur = conn.cursor()
-    cur.execute("INSERT INTO reviews (id, driver_phone, reviewer_phone, rating, comment, created_at) VALUES (?,?,?,?,?,?)",
-                (rid, driver_phone, reviewer_phone, max(1, min(5, int(rating))), comment, now_ts()))
-    conn.commit(); conn.close()
-    prof = recalc_driver_level_and_trust(driver_phone)
-    return {"id": rid, "profile": prof}
+def rate_order(order_id: str, actor_phone: str, rating: int) -> Optional[Dict[str, Any]]:
+    """The two people of a finished ride rate each other, once per ride (rating again replaces it)."""
+    order = get_order(order_id)
+    if not order or order["status"] != "done" or actor_phone not in (order["client_phone"], order["driver_phone"]):
+        return None
+    by_client = actor_phone == order["client_phone"]
+    rated = order["driver_phone"] if by_client else order["client_phone"]
+    with get_conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute("DELETE FROM reviews WHERE order_id=? AND reviewer_phone=?", (order_id, actor_phone))
+        conn.execute("INSERT INTO reviews (id, driver_phone, reviewer_phone, rating, created_at, order_id) VALUES (?,?,?,?,?,?)",
+                     (f"rev_{uuid.uuid4().hex}", rated, actor_phone, rating, now_ts(), order_id))
+    if by_client:
+        recalc_driver_level_and_trust(rated)
+    return get_user_stats(rated)
+
+
+def ratings_given(phone: str) -> Dict[str, int]:
+    with get_conn() as conn:
+        return {r["order_id"]: r["rating"] for r in
+                conn.execute("SELECT order_id, rating FROM reviews WHERE reviewer_phone=? AND order_id IS NOT NULL", (phone,))}
 
 
 def list_reviews(driver_phone: str) -> List[Dict[str, Any]]:
     conn = get_conn(); cur = conn.cursor()
     rows = cur.execute("SELECT * FROM reviews WHERE driver_phone=? ORDER BY created_at DESC", (driver_phone,)).fetchall()
     conn.close()
-    return [{"id":r["id"],"driver_phone":r["driver_phone"],"reviewer_phone":r["reviewer_phone"],"rating":r["rating"],"comment":r["comment"],"created_at":r["created_at"]} for r in rows]
+    return [{"id":r["id"],"driver_phone":r["driver_phone"],"rating":r["rating"],"comment":r["comment"],"created_at":r["created_at"]} for r in rows]
 
 
 def top_drivers(limit: int = 10) -> List[Dict[str, Any]]:

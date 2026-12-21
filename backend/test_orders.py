@@ -232,7 +232,7 @@ class OrderTests(unittest.TestCase):
     def test_repeated_actions_in_same_second(self, _clock):
         for action in (lambda:db.create_ticket("123","s","m"),lambda:db.add_news("t","b"),
                        lambda:db.set_daily_deal("t","b"),lambda:db.push_notification("123","t","b"),
-                       lambda:db.add_report("x","123","spam"),lambda:db.add_review("456","123",5),
+                       lambda:db.add_report("x","123","spam"),
                        lambda:db.grant_vip("456"),lambda:db.boost_ad("x","456"),
                        lambda:db.add_route_subscription("123","A","B")):
             self.assertNotEqual(action()["id"],action()["id"])
@@ -244,25 +244,24 @@ class OrderTests(unittest.TestCase):
                          "booking_time":"2030-01-01T10:00","seats":1}).status_code,200)
         self.assertEqual(len(db.driver_calendar("+998901234567")),1)
 
-    def share(self, uid, contact, driver=False):
-        return self.client.post("/api/account/contact",json={"contact":contact,"driver_requested":driver},headers=auth_headers(uid))
+    def share(self, uid, contact):
+        return self.client.post("/api/account/contact",json={"contact":contact},headers=auth_headers(uid))
 
     def test_telegram_contact_binds_without_admin(self):
         self.assertEqual(self.client.get("/api/ads",headers=auth_headers(50)).status_code,403)
-        r=self.share(50,signed_contact(50,"998901112233"),driver=True)
+        r=self.share(50,signed_contact(50,"998901112233"))
         self.assertEqual(r.status_code,200)
         self.assertEqual(r.json["binding"]["phone"],"+998901112233")
         self.assertEqual(self.client.get("/api/ads",headers=auth_headers(50)).status_code,200)
-        # driver rights still wait for the admin
-        self.assertEqual(r.json["binding"]["driver_allowed"],0)
+        # anyone may work as a driver; only the "verified" mark needs an admin
         orders="/api/orders?role=driver&phone=%2B998901112233"
-        self.assertEqual(self.client.get(orders,headers=auth_headers(50)).status_code,403)
-        self.assertEqual([(x["telegram_id"],x["driver_requested"]) for x in smart.requests_list()],[("50",1)])
-        approve={"telegram_id":"50","phone":"+998901112233","driver_allowed":True}
-        self.assertEqual(self.client.post("/api/admin/accounts/approve",json=approve,headers=auth_headers(10)).status_code,200)
         self.assertEqual(self.client.get(orders,headers=auth_headers(50)).status_code,200)
-        # sharing again keeps the granted driver rights
-        self.assertEqual(self.share(50,signed_contact(50,"+998901112233")).json["binding"]["driver_allowed"],1)
+        self.assertFalse(smart.driver_verified("+998901112233"))
+        # an admin can close the driver role, and sharing the number again does not reopen it
+        close={"telegram_id":"50","phone":"+998901112233","driver_allowed":False}
+        self.assertEqual(self.client.post("/api/admin/accounts/approve",json=close,headers=auth_headers(10)).status_code,200)
+        self.assertEqual(self.share(50,signed_contact(50,"+998901112233")).json["binding"]["driver_allowed"],0)
+        self.assertEqual(self.client.get(orders,headers=auth_headers(50)).status_code,403)
 
     def test_contact_cannot_be_forged_or_stolen(self):
         import time
@@ -292,3 +291,28 @@ class OrderTests(unittest.TestCase):
         self.assertEqual(post().status_code,200)
         ads=self.client.get("/api/ads",headers=auth_headers(60)).json
         self.assertEqual([(x["from"],x["price"]) for x in ads],[("Ingichka","25000")])
+
+    def test_ratings_come_from_finished_rides(self):
+        def ride(status="done"):
+            oid=db.create_order({"client_phone":"123","from":"A","to":"B","ride_time":"2030-01-01T10:00","people_count":1})["id"]
+            with db.get_conn() as conn:
+                conn.execute("UPDATE ride_orders SET driver_phone='456',status=? WHERE id=?",(status,oid))
+            return oid
+        def rate(oid,who,n):return self.post(f"/api/orders/{oid}/rate",{"actor_phone":who,"rating":n})
+        stats=lambda phone,uid:self.client.get(f"/api/users/{phone}/stats",headers=auth_headers(uid)).json
+        self.assertEqual((stats("456",2)["rating"],stats("456",2)["ratings_count"]),(None,0))
+        db.add_like("x","456")   # likes give points, not stars
+        self.assertIsNone(stats("456",2)["rating"])
+        first=ride()
+        self.assertEqual(rate(first,"123",5).json["rating"],5)
+        self.assertEqual(rate(ride(),"123",2).json,{"ok":True,"rating":3.5,"ratings_count":2})
+        self.assertEqual(rate(first,"123",3).json,{"ok":True,"rating":2.5,"ratings_count":2})   # replaced, not added
+        self.assertEqual(rate(first,"456",4).json["rating"],4)   # the driver rates the passenger
+        self.assertEqual((stats("123",1)["rating"],stats("456",2)["rating"]),(4,2.5))
+        self.assertEqual([d["phone"] for d in db.top_drivers()],["456"])
+        self.assertEqual(rate(first,"789",1).status_code,409)            # a stranger
+        self.assertEqual(rate(ride("on_the_way"),"123",1).status_code,409)
+        for bad in (0,6,"5",4.5,True,None):
+            self.assertEqual(rate(first,"123",bad).status_code,400)
+        mine=self.client.get("/api/orders?role=client&phone=123",headers=auth_headers(1)).json
+        self.assertEqual({o["id"]:o["my_rating"] for o in mine}[first],3)

@@ -325,7 +325,7 @@ function syncTelegramChrome(theme){
 }
 
 // One shared audio context: phones allow only a few, and iOS starts one only during a tap.
-let audioCtx = null, sfxPlaying = [];
+let audioCtx = null;
 function unlockAudio(){
   if(!SFX_ENABLED) return;
   try{
@@ -338,35 +338,44 @@ function unlockAudio(){
 }
 for(const type of ["touchend","click","keydown"]) document.addEventListener(type, unlockAudio, {capture:true, passive:true});
 
-// [wave, frequency Hz, start s, length s, volume]; phone speakers barely play below ~300 Hz
-const SFX_TONES = {
-  tap:   [["sine", 620, 0, .05, .09]],
-  ok:    [["triangle", 660, 0, .10, .13], ["triangle", 990, .09, .16, .13]],
-  err:   [["triangle", 440, 0, .12, .15], ["triangle", 330, .12, .18, .15]],
-  notif: [["sine", 880, 0, .09, .12], ["sine", 1175, .10, .14, .12]],
-  swipe: [["sine", 480, 0, .06, .05]],
+// Soft mallet-like notes: [frequency Hz, start s, length s, volume]
+const SFX_NOTES = {
+  tap:   [[1046.5, 0, .08, .045]],
+  ok:    [[784, 0, .35, .10], [1046.5, .08, .38, .09], [1318.5, .16, .60, .08]],
+  err:   [[523.3, 0, .28, .10], [392, .12, .45, .10]],
+  notif: [[1174.7, 0, .30, .08], [1568, .13, .65, .07]],
+  swipe: [[587.3, 0, .07, .022]],
 };
+// quiet overtones that fade first make a plain tone sound like struck wood: [ratio, volume, length]
+const SFX_PARTIALS = [[1, 1, 1], [2, .18, .5], [4, .10, .22]];
+let sfxOut = null;
+function stopSfx(){
+  sfxOut?.gain.setTargetAtTime(0, audioCtx.currentTime, 0.015); // short fade, no click
+  sfxOut = null;
+}
 function playSfx(name){
   if(!SFX_ENABLED) return;
   unlockAudio();
   const ctx = audioCtx;
   if(!ctx) return;
   const play = ()=>{
-    // the newest sound replaces the previous one instead of mixing with it
-    sfxPlaying.forEach(g => g.disconnect());
-    sfxPlaying = (SFX_TONES[name] || SFX_TONES.tap).map(([type, freq, start, dur, gain])=>{
-      const at = ctx.currentTime + start;
-      const o = ctx.createOscillator(), g = ctx.createGain();
-      o.type = type;
-      o.frequency.setValueAtTime(freq, at);
-      g.gain.setValueAtTime(0.0001, at);
-      g.gain.exponentialRampToValueAtTime(gain, at + 0.01);
-      g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
-      o.connect(g); g.connect(ctx.destination);
-      o.start(at);
-      o.stop(at + dur + 0.02);
-      return g;
-    });
+    stopSfx(); // the newest sound replaces the previous one instead of mixing with it
+    const out = sfxOut = ctx.createGain();
+    out.connect(ctx.destination);
+    for(const [freq, start, dur, volume] of SFX_NOTES[name] || SFX_NOTES.tap){
+      for(const [ratio, level, length] of SFX_PARTIALS){
+        const at = ctx.currentTime + start, end = at + dur*length;
+        const o = ctx.createOscillator(), g = ctx.createGain();
+        o.type = "sine";
+        o.frequency.setValueAtTime(freq*ratio, at);
+        g.gain.setValueAtTime(0, at);
+        g.gain.linearRampToValueAtTime(volume*level, at + 0.006);
+        g.gain.exponentialRampToValueAtTime(0.0001, end);
+        o.connect(g); g.connect(out);
+        o.start(at);
+        o.stop(end + 0.02);
+      }
+    }
   };
   try{
     if(ctx.state === "running") return play();
@@ -698,7 +707,7 @@ function setProfile(p){
 }
 window.selectRole = (role)=>{
   if(!TG_AUTH?.binding)return showScreen("screen-auth");
-  if(role==="driver"&&!TG_AUTH.binding.driver_allowed)return toast("Haydovchi ruxsati tasdiqlanmagan",true);
+  if(role==="driver"&&!TG_AUTH.binding.driver_allowed)return toast("Admin bu hisobda haydovchi rolini yopgan",true);
   localStorage.setItem("role", role);
   updateProfileUIRole();
   triggerHaptic("light");
@@ -711,6 +720,7 @@ window.selectRole = (role)=>{
     toast(role === "driver" ? "Rol: haydovchi" : "Rol: yo‘lovchi");
     nav("home");
     renderProfileView();
+    if(role === "driver" && !p.carNumber) openSheet("editProfileSheet"); // passengers look for the car by its plate
     return;
   }
   showScreen("screen-profile");
@@ -789,7 +799,7 @@ window.saveProfile = async ()=>{
   playSfx("tap");
   if(!TG_AUTH?.binding)return showScreen("screen-auth");
   const role = localStorage.getItem("role");
-  if(role==="driver"&&!TG_AUTH.binding.driver_allowed)return toast("Haydovchi ruxsati tasdiqlanmagan",true);
+  if(role==="driver"&&!TG_AUTH.binding.driver_allowed)return toast("Admin bu hisobda haydovchi rolini yopgan",true);
   const name = qs("p-name")?.value.trim();
   const phone = TG_AUTH.binding.phone;
   const carBrand = qs("p-car-brand")?.value.trim();
@@ -953,7 +963,7 @@ function initToggles(){
     sfxToggle.checked = SFX_ENABLED;
     sfxToggle.onchange = ()=>{
       SFX_ENABLED = sfxToggle.checked;
-      if(!SFX_ENABLED){ sfxPlaying.forEach(g => g.disconnect()); sfxPlaying = []; }
+      if(!SFX_ENABLED) stopSfx();
       localStorage.setItem("sfx", SFX_ENABLED ? "1" : "0");
       playSfx("tap");
     };
@@ -1132,6 +1142,10 @@ async function loadAds(useNetwork=true){
   }
 }
 
+function ratingText(x){
+  return x.ratings_count ? `${Number(x.rating).toFixed(1)} (${x.ratings_count})` : "Yangi";
+}
+
 function timeAgo(ts){
   const t = Number(ts||0);
   if(!t) return "";
@@ -1193,6 +1207,7 @@ function renderCard(ad, geo){
     </div>
 
     <div class="card-info">
+      ${isDriver || ad.ratings_count ? `<div class="badge">${ICON("star")}${ratingText(ad)}</div>` : ""}
       <div class="badge ${ad.type==="now" ? "hot" : ""}">${ICON(typeIcon)}${escapeHtml(typeLabel)}</div>
       <div class="badge">${ICON("seat")}${escapeHtml(String(ad.seats ?? 0))} ${isDriver ? "joy" : "kishi"}</div>
       ${dist ? `<div class="badge">${ICON("pin")}${dist}</div>` : ""}
@@ -1469,7 +1484,7 @@ function parsePrice(value){
   return /^\d+$/.test(s) && n > 0 && Number.isSafeInteger(n) ? n : null;
 }
 const AD_ERRORS = {
-  driver_approval_required: "Haydovchi e’loni uchun admin ruxsati kerak",
+  driver_approval_required: "Admin bu hisobda haydovchi rolini yopgan",
   phone_approval_required: "Hisobni qayta tasdiqlang. E’lon matni saqlanib turadi.",
   identity_mismatch: "Profil raqami hisobga mos emas. Ilovani qayta oching.",
   telegram_auth_required: "Sessiya tugagan. Ilovani Telegram’dan qayta oching.",
@@ -1624,12 +1639,13 @@ async function renderProfileView(){
     const r = await apiFetch(API + `/api/users/${encodeURIComponent(p.phone)}/stats`);
     const j = await r.json();
     const points = j.points || 0;
-    const rating = j.rating || 0;
     qs("pv-points").textContent = String(points);
-    qs("pv-rating").textContent = Number(rating).toFixed(1);
+    qs("pv-rating").textContent = j.ratings_count ? Number(j.rating).toFixed(1) : "—";
+    qs("pv-rating-label").textContent = j.ratings_count ? `Reyting · ${j.ratings_count} baho` : "Hali baho yo‘q";
   }catch(e){
     qs("pv-points").textContent = "0";
-    qs("pv-rating").textContent = "0.0";
+    qs("pv-rating").textContent = "—";
+    qs("pv-rating-label").textContent = "Reyting";
   }
 
   await renderMyAds();
@@ -1714,7 +1730,7 @@ window.loadTopDrivers = async ()=>{
       const div = document.createElement("div");
       div.className = "card";
       div.innerHTML = `<div style="font-weight:900;">${escapeHtml(d.phone)}</div>
-      <div class="muted small">Daraja ${escapeHtml(String(d.level))} · Ishonch ${escapeHtml(String(Number(d.trust_score).toFixed(0)))}% · ${d.verified ? "Tasdiqlangan" : "Tasdiqlanmagan"}</div>`;
+      <div class="muted small">★ ${ratingText(d)} · Daraja ${escapeHtml(String(d.level))} · Ishonch ${escapeHtml(String(Number(d.trust_score).toFixed(0)))}% · ${d.verified ? "Tasdiqlangan" : "Tasdiqlanmagan"}</div>`;
       el.appendChild(div);
     });
   }catch(e){ activityError(el); }
@@ -2175,6 +2191,7 @@ window.loadOrders = async ()=>{
         ${o.cancel_reason ? `<div class="card-note">Sabab: ${escapeHtml(o.cancel_reason)}</div>` : ""}
         ${actions ? `<div class="order-actions">${actions}</div>` : ""}
       `;
+      if((mineClient || mineDriver) && o.status === "done") card.append(rideStars(o, mineClient));
       if((mineClient || mineDriver) && ["accepted","on_the_way"].includes(o.status)){
         const hub=document.createElement("button");
         hub.className="btn full smart-hub";
@@ -2202,6 +2219,47 @@ window.loadOrders = async ()=>{
     activityError(listEl);
   }
 };
+
+function rideStars(order, byClient){
+  const box = document.createElement("div");
+  box.className = "ride-stars";
+  const title = document.createElement("div");
+  title.className = "muted small";
+  const who = byClient ? "Haydovchi" : "Yo‘lovchi";
+  const row = document.createElement("div");
+  const paint = n => {
+    title.textContent = n ? `${who}ga bahoyingiz: ${n}` : `${who}ni baholang`;
+    [...row.children].forEach((b,i)=>{ b.classList.toggle("on", i < n); b.setAttribute("aria-pressed", String(i+1 === n)); });
+  };
+  for(let n=1; n<=5; n++){
+    const star = document.createElement("button");
+    star.innerHTML = ICON("star");
+    star.setAttribute("aria-label", `${n} yulduz`);
+    star.onclick = async ()=>{
+      const buttons = [...row.children];
+      buttons.forEach(b => b.disabled = true);
+      try{
+        const r = await apiFetch(API + `/api/orders/${encodeURIComponent(order.id)}/rate`, {
+          method:"POST",
+          headers:{"Content-Type":"application/json"},
+          body: JSON.stringify({ actor_phone: getProfile()?.phone, rating: n })
+        });
+        if(!r.ok) throw new Error("rate_fail");
+        order.my_rating = n;
+        toast("Rahmat! Bahoyingiz saqlandi");
+        loadAds(); // cards show the new average
+      }catch(e){
+        toast("Baho saqlanmadi. Qayta urinib ko‘ring.", true);
+      }
+      buttons.forEach(b => b.disabled = false);
+      paint(order.my_rating || 0);
+    };
+    row.append(star);
+  }
+  box.append(title, row);
+  paint(order.my_rating || 0);
+  return box;
+}
 
 window.respondOrder = async (orderId, action)=>{
   const p = getProfile();
