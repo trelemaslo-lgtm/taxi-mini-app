@@ -46,11 +46,11 @@ function prepareAdSeatPicker(){
   qs("adSeatsLabel").textContent=driver?"Bo‘sh joy":"Necha kishi";
   const enabled=driver && qs("seatLayoutEnabled").checked;
   qs("adSeatMap").hidden=!enabled;
-  qs("ad-seats").readOnly=enabled;
   if(enabled){
-    buildSeatMap(qs("adSeatMap"),SEATS,adSeats,()=>qs("ad-seats").value=adSeats.size);
+    buildSeatMap(qs("adSeatMap"),SEATS,adSeats,()=>{qs("ad-seats").value=adSeats.size;paintAdForm();});
     qs("ad-seats").value=adSeats.size;
   }else adSeats.clear();
+  paintAdForm();
 }
 function configureSeatMap(ad){
   const mapped=Array.isArray(ad?.seat_layout);

@@ -72,7 +72,24 @@ async function startAuthenticatedApp(){
     if(getProfile())await nav("home");
     else showScreen("screen-role");
     checkAdmin();
+    syncTelegramNotify();
   }finally{authBusy=false;}
+}
+// Tells the server whether the bot may write to this user and whether they work as a driver.
+// Telegram itself asks for permission, once, unless the user already allowed it.
+async function syncTelegramNotify(){
+  if(!TG_AUTH?.binding || !getProfile())return;
+  const enabled=localStorage.getItem("notify")!=="0";
+  try{
+    const r=await apiFetch(API+"/api/account/notify",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({driver:getProfile()?.role==="driver",enabled})});
+    if(!r.ok)return;
+  }catch{return;}   // sent again on the next start
+  if(!enabled || localStorage.getItem("notifyAsked") || window.Telegram?.WebApp?.initDataUnsafe?.user?.allows_write_to_pm)return;
+  try{
+    Telegram.WebApp.requestWriteAccess(ok=>toast(ok?"Telegram xabarlari yoqildi":"Ruxsatsiz bot sizga xabar yubora olmaydi",!ok));
+    localStorage.setItem("notifyAsked","1");
+  }catch{}   // old Telegram: works after the user presses Start in the bot
 }
 // Telegram signs the shared contact, so the server can trust the number without an admin.
 function askTelegramContact(){
