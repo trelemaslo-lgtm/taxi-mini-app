@@ -5,14 +5,25 @@ import json
 from typing import Any, Dict, List, Optional
 
 DB_PATH = "taxi.db"
+# The app promises that an ad disappears 60 minutes after it was published.
+AD_TTL_SECONDS = 60 * 60
 
 
 def now_ts() -> int:
     return int(time.time())
 
 
+class _Connection(sqlite3.Connection):
+    """sqlite3's own "with" only commits or rolls back; also close, or connections leak."""
+    def __exit__(self, *exc):
+        try:
+            return super().__exit__(*exc)
+        finally:
+            self.close()
+
+
 def get_conn() -> sqlite3.Connection:
-    conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+    conn = sqlite3.connect(DB_PATH, check_same_thread=False, factory=_Connection)
     conn.row_factory = sqlite3.Row
     return conn
 
@@ -355,9 +366,9 @@ def list_ads() -> List[Dict[str, Any]]:
     rows = cur.execute("""
       SELECT a.* FROM ads a
       LEFT JOIN hidden_ads h ON h.ad_id = a.id
-      WHERE h.ad_id IS NULL
+      WHERE h.ad_id IS NULL AND a.created_at > ?
       ORDER BY a.created_at DESC
-    """).fetchall()
+    """, (now_ts() - AD_TTL_SECONDS,)).fetchall()
     conn.close()
 
     out = []
@@ -390,8 +401,8 @@ def get_ad(ad_id: str) -> Optional[Dict[str, Any]]:
     row = cur.execute("""
       SELECT a.* FROM ads a
       LEFT JOIN hidden_ads h ON h.ad_id = a.id
-      WHERE a.id=? AND h.ad_id IS NULL
-    """, (ad_id,)).fetchone()
+      WHERE a.id=? AND h.ad_id IS NULL AND a.created_at > ?
+    """, (ad_id, now_ts() - AD_TTL_SECONDS)).fetchone()
     conn.close()
     if not row:
         return None
@@ -623,7 +634,7 @@ def get_telegram_user(telegram_id: str) -> Optional[Dict[str, Any]]:
 # ---------------- Monetization / Admin ----------------
 def grant_vip(phone: str, days: int = 30) -> Dict[str, Any]:
     expires_at = now_ts() + max(1, int(days)) * 86400
-    row_id = f"vip_{phone}_{now_ts()}"
+    row_id = f"vip_{uuid.uuid4().hex}"
     conn = get_conn()
     cur = conn.cursor()
     cur.execute("""
@@ -637,7 +648,7 @@ def grant_vip(phone: str, days: int = 30) -> Dict[str, Any]:
 
 def boost_ad(ad_id: str, phone: str, days: int = 7) -> Dict[str, Any]:
     expires_at = now_ts() + max(1, int(days)) * 86400
-    row_id = f"boost_{ad_id}_{now_ts()}"
+    row_id = f"boost_{uuid.uuid4().hex}"
     conn = get_conn()
     cur = conn.cursor()
     cur.execute("""
@@ -687,7 +698,7 @@ def apply_promo(code: str) -> Optional[Dict[str, Any]]:
 
 
 def add_donation(phone: str, amount: float) -> Dict[str, Any]:
-    row_id = f"don_{now_ts()}_{abs(hash(phone)) % 100000}"
+    row_id = f"don_{uuid.uuid4().hex}"
     conn = get_conn()
     cur = conn.cursor()
     cur.execute("INSERT INTO donations (id, phone, amount, created_at) VALUES (?,?,?,?)", (row_id, phone, float(amount), now_ts()))
@@ -700,7 +711,7 @@ def set_daily_deal(title: str, body: str) -> Dict[str, Any]:
     conn = get_conn()
     cur = conn.cursor()
     cur.execute("UPDATE daily_deals SET active=0 WHERE active=1")
-    row_id = f"deal_{now_ts()}"
+    row_id = f"deal_{uuid.uuid4().hex}"
     cur.execute("INSERT INTO daily_deals (id, title, body, active, created_at) VALUES (?,?,?,?,?)", (row_id, title, body, 1, now_ts()))
     conn.commit()
     conn.close()
@@ -984,7 +995,7 @@ def recalc_driver_level_and_trust(phone: str) -> Dict[str, Any]:
 
 
 def add_review(driver_phone: str, reviewer_phone: str, rating: int, comment: str = "") -> Dict[str, Any]:
-    rid = f"rev_{now_ts()}_{abs(hash(driver_phone+reviewer_phone))%100000}"
+    rid = f"rev_{uuid.uuid4().hex}"
     conn = get_conn(); cur = conn.cursor()
     cur.execute("INSERT INTO reviews (id, driver_phone, reviewer_phone, rating, comment, created_at) VALUES (?,?,?,?,?,?)",
                 (rid, driver_phone, reviewer_phone, max(1, min(5, int(rating))), comment, now_ts()))
@@ -1029,7 +1040,7 @@ def list_favorites(user_phone: str) -> List[Dict[str, Any]]:
 
 
 def add_report(ad_id: str, reporter_phone: str, reason: str) -> Dict[str, Any]:
-    rid = f"rep_{now_ts()}_{abs(hash(reporter_phone+reason))%100000}"
+    rid = f"rep_{uuid.uuid4().hex}"
     conn = get_conn(); cur = conn.cursor()
     cur.execute("INSERT INTO reports (id, ad_id, reporter_phone, reason, created_at) VALUES (?,?,?,?,?)", (rid, ad_id, reporter_phone, reason, now_ts()))
     conn.commit(); conn.close()
@@ -1046,7 +1057,7 @@ def list_reports() -> List[Dict[str, Any]]:
 
 
 def add_news(title: str, body: str, image: str = "") -> Dict[str, Any]:
-    nid = f"news_{now_ts()}"
+    nid = f"news_{uuid.uuid4().hex}"
     conn = get_conn(); cur = conn.cursor()
     cur.execute("INSERT INTO news (id, title, body, image, created_at) VALUES (?,?,?,?,?)", (nid, title, body, image, now_ts()))
     conn.commit(); conn.close()
@@ -1061,7 +1072,7 @@ def list_news() -> List[Dict[str, Any]]:
 
 
 def push_notification(user_phone: str, title: str, body: str) -> Dict[str, Any]:
-    nid = f"ntf_{now_ts()}_{abs(hash(user_phone+title))%100000}"
+    nid = f"ntf_{uuid.uuid4().hex}"
     conn = get_conn(); cur = conn.cursor()
     cur.execute("INSERT INTO notifications (id, user_phone, title, body, read, created_at) VALUES (?,?,?,?,0,?)", (nid, user_phone, title, body, now_ts()))
     conn.commit(); conn.close()
@@ -1086,9 +1097,9 @@ def create_booking(ad_id: str, client_phone: str, driver_phone: str, booking_tim
             if ad_id:
                 conn.execute("BEGIN IMMEDIATE")
                 ad = conn.execute("""SELECT seats, seat_layout FROM ads
-                    WHERE id=? AND phone=? AND role='driver'
+                    WHERE id=? AND phone=? AND role='driver' AND created_at > ?
                     AND NOT EXISTS (SELECT 1 FROM hidden_ads WHERE ad_id=ads.id)""",
-                    (ad_id,driver_phone)).fetchone()
+                    (ad_id,driver_phone,now_ts() - AD_TTL_SECONDS)).fetchone()
                 if not ad or ad["seats"] < seats:
                     return None
                 layout = json.loads(ad["seat_layout"]) if ad["seat_layout"] is not None else None
@@ -1116,7 +1127,7 @@ def create_booking(ad_id: str, client_phone: str, driver_phone: str, booking_tim
 
 
 def add_route_subscription(user_phone: str, from_place: str, to_place: str) -> Dict[str, Any]:
-    sid = f"sub_{now_ts()}_{abs(hash(user_phone+from_place+to_place))%100000}"
+    sid = f"sub_{uuid.uuid4().hex}"
     conn = get_conn(); cur = conn.cursor()
     cur.execute("INSERT INTO route_subscriptions (id, user_phone, from_place, to_place, active, created_at) VALUES (?,?,?,?,1,?)",
                 (sid, user_phone, from_place, to_place, now_ts()))
@@ -1132,7 +1143,7 @@ def list_route_subscriptions(user_phone: str) -> List[Dict[str, Any]]:
 
 
 def add_moderation_flag(actor_phone: str, kind: str, score: int, note: str = "") -> Dict[str, Any]:
-    mid = f"mod_{now_ts()}_{abs(hash(actor_phone+kind+note))%100000}"
+    mid = f"mod_{uuid.uuid4().hex}"
     conn = get_conn(); cur = conn.cursor()
     cur.execute("INSERT INTO moderation_flags (id, actor_phone, kind, score, note, created_at) VALUES (?,?,?,?,?,?)",
                 (mid, actor_phone, kind, int(score), note, now_ts()))
@@ -1209,7 +1220,8 @@ def maybe_auto_hide_ad(ad_id: str, threshold: int = 3) -> Dict[str, Any]:
     if not ad_id:
         return {"hidden": False, "reports": 0}
     conn = get_conn(); cur = conn.cursor()
-    c = cur.execute("SELECT COUNT(*) c FROM reports WHERE ad_id=?", (ad_id,)).fetchone()["c"]
+    # Count people, not reports: one user must not be able to hide an ad alone.
+    c = cur.execute("SELECT COUNT(DISTINCT reporter_phone) c FROM reports WHERE ad_id=?", (ad_id,)).fetchone()["c"]
     hidden = cur.execute("SELECT ad_id FROM hidden_ads WHERE ad_id=?", (ad_id,)).fetchone()
     if int(c) >= int(threshold) and not hidden:
         cur.execute("INSERT INTO hidden_ads (ad_id, reason, created_at) VALUES (?,?,?)", (ad_id, f"auto_flag_{c}", now_ts()))
@@ -1220,7 +1232,7 @@ def maybe_auto_hide_ad(ad_id: str, threshold: int = 3) -> Dict[str, Any]:
 
 
 def create_ticket(user_phone: str, subject: str, message: str) -> Dict[str, Any]:
-    tid = f"tic_{now_ts()}_{abs(hash(user_phone+subject))%100000}"
+    tid = f"tic_{uuid.uuid4().hex}"
     conn = get_conn(); cur = conn.cursor()
     cur.execute("INSERT INTO support_tickets (id, user_phone, subject, message, status, admin_reply, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)",
                 (tid, user_phone, subject, message, "open", "", now_ts(), now_ts()))

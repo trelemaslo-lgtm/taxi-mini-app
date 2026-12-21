@@ -344,6 +344,12 @@ def api_ads_create():
             if not data.get(k):
                 return jsonify({"ok": False, "error": f"missing_{k}"}), 400
 
+        if data["role"] not in ("driver", "client"):
+            return jsonify({"ok": False, "error": "invalid_role"}), 400
+        seats = int(data.get("seats") or 0)
+        if not 0 <= seats <= 6:
+            return jsonify({"ok": False, "error": "invalid_seats"}), 400
+
         layout = data.get("seat_layout")
         if layout is not None and (data.get("role") != "driver" or not valid_seat_ids(layout)
                                    or len(layout) != data.get("seats")):
@@ -361,7 +367,7 @@ def api_ads_create():
             "to": data.get("to"),
             "type": data.get("type"),
             "price": data.get("price"),
-            "seats": int(data.get("seats", 0)),
+            "seats": seats,
             "seat_layout": layout,
             "comment": data.get("comment", ""),
             "lat": data.get("lat", None),
@@ -371,6 +377,8 @@ def api_ads_create():
 
         db.insert_ad(ad)
         return jsonify({"ok": True, "id": ad_id})
+    except (ValueError, TypeError):
+        raise  # bad input: handle_bad_input answers 400
     except Exception as e:
         return jsonify({"ok": False, "error": str(e)}), 500
 
@@ -821,6 +829,9 @@ def api_booking_create():
     selected = data.get("seat_ids")
     if selected is not None and (not valid_seat_ids(selected) or len(selected) != seats):
         return jsonify({"ok": False, "error": "invalid_seat_ids"}), 400
+    if not ad_id:
+        # Hand-typed number: use the spelling stored for the driver ("+998 90..." vs "+99890...").
+        driver_phone = smart.bound_phone(driver_phone)
     row = db.create_booking(ad_id, client_phone, driver_phone, booking_time, seats, selected)
     if row is None:
         return jsonify({"ok": False, "error": "booking_unavailable"}), 409

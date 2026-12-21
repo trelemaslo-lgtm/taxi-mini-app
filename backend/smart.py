@@ -52,6 +52,16 @@ def canonical_phone(phone):
     return digits if 7 <= len(digits) <= 15 else None
 
 
+def bound_phone(phone):
+    """The approved account's own spelling of this number, or the input if unknown."""
+    canonical = canonical_phone(phone)
+    if not canonical:
+        return phone
+    with db.get_conn() as conn:
+        row = conn.execute("SELECT phone FROM account_bindings WHERE canonical=?", (canonical,)).fetchone()
+        return row["phone"] if row else phone
+
+
 def request_binding(tg, phone, driver):
     with db.get_conn() as conn:
         conn.execute("""INSERT INTO binding_requests VALUES(?,?,?,?)

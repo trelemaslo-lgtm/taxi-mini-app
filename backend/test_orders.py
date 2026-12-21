@@ -201,3 +201,45 @@ class OrderTests(unittest.TestCase):
         self.assertEqual(self.client.post(reset,headers=auth_headers(1)).status_code,200)
         new=smart.ride_data(oid,"123")["pin"]
         self.assertEqual(self.post(root+"/status",json={"actor_phone":"456","status":"on_the_way","pin":new}).status_code,200)
+
+    def test_ads_expire_after_an_hour(self):
+        def ad(name, age):
+            db.insert_ad({"id":name,"role":"driver","name":"T","phone":"456","from":"A","to":"B","type":"now",
+                          "price":"1000","seats":2,"created_at":db.now_ts()-age})
+        ad("fresh",60);ad("old",3601)
+        self.assertEqual([a["id"] for a in self.client.get("/api/ads",headers=auth_headers(1)).json],["fresh"])
+        self.assertEqual(self.client.get("/api/ads/old",headers=auth_headers(1)).status_code,404)
+        booking={"client_phone":"123","driver_phone":"456","booking_time":"2030-01-01T10:00","seats":1}
+        self.assertEqual(self.post("/api/bookings",json={**booking,"ad_id":"old"}).status_code,409)
+        self.assertEqual(self.post("/api/bookings",json={**booking,"ad_id":"fresh"}).status_code,200)
+
+    def test_bad_ad_input_is_rejected(self):
+        ad={"role":"driver","name":"T","phone":"456","from":"A","to":"B","type":"now","price":"1000","seats":2}
+        for bad in ({"seats":"abc"},{"seats":-1},{"seats":99},{"role":"admin"}):
+            with self.subTest(bad=bad):
+                self.assertEqual(self.client.post("/api/ads",json={**ad,**bad},headers=auth_headers(2)).status_code,400)
+        self.assertEqual(self.client.post("/api/ads",json=ad,headers=auth_headers(2)).status_code,200)
+
+    def test_one_user_cannot_hide_an_ad(self):
+        db.insert_ad({"id":"trip","role":"driver","name":"T","phone":"456","from":"A","to":"B","type":"now",
+                      "price":"1000","seats":2,"created_at":db.now_ts()})
+        for _ in range(4):db.add_report("trip","123","spam")
+        self.assertIsNotNone(db.get_ad("trip"))
+        db.add_report("trip","789","spam");db.add_report("trip","555","spam")
+        self.assertIsNone(db.get_ad("trip"))
+
+    @patch.object(db, "now_ts", return_value=1700000000)
+    def test_repeated_actions_in_same_second(self, _clock):
+        for action in (lambda:db.create_ticket("123","s","m"),lambda:db.add_news("t","b"),
+                       lambda:db.set_daily_deal("t","b"),lambda:db.push_notification("123","t","b"),
+                       lambda:db.add_report("x","123","spam"),lambda:db.add_review("456","123",5),
+                       lambda:db.grant_vip("456"),lambda:db.boost_ad("x","456"),
+                       lambda:db.add_route_subscription("123","A","B")):
+            self.assertNotEqual(action()["id"],action()["id"])
+
+    def test_hand_typed_driver_phone_matches_account(self):
+        with db.get_conn() as conn:
+            conn.execute("INSERT INTO account_bindings VALUES(?,?,?,?,?)",("4","+998901234567","998901234567",1,db.now_ts()))
+        self.assertEqual(self.post("/api/bookings",json={"client_phone":"123","driver_phone":"998 90 123 45 67",
+                         "booking_time":"2030-01-01T10:00","seats":1}).status_code,200)
+        self.assertEqual(len(db.driver_calendar("+998901234567")),1)
