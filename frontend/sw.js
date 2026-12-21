@@ -1,5 +1,5 @@
 // Bump this when you deploy changes you need every user to pick up immediately.
-const CACHE_NAME = 'ingichka-taxi-v3';
+const CACHE_NAME = 'ingichka-taxi-v4';
 
 // NOTE: `_redirects` is a hosting config file and is not served publicly (404),
 // which made cache.addAll() reject and the service worker never installed.
@@ -20,7 +20,7 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) => Promise.all(
-      keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))
+      keys.filter((k) => k.startsWith("ingichka-taxi-") && k !== CACHE_NAME).map((k) => caches.delete(k))
     ))
   );
   self.clients.claim();

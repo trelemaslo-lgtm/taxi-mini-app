@@ -862,3 +862,49 @@ body[data-screen="screen-chat"] .app{ padding-bottom: 0; }
 @media (prefers-reduced-motion: reduce){
   *, *::before, *::after{ animation-duration: .01ms !important; transition-duration: .01ms !important; }
 }
+
+/* Ingichka landscape and ride shortcuts */
+html[data-theme="dark"]{
+  --surface: #14242b;
+  --surface-2: #1c333a;
+  --input: #102028;
+  --muted: #a0b7be;
+}
+html[data-theme="light"]{
+  --muted: #536671;
+  --surface-2: #ecf3f3;
+}
+.welcome-art{ width: 100%; max-height: 30dvh; margin-bottom: 12px; border-radius: 24px; }
+.role-card{ border-radius: 20px; padding: 18px 14px; }
+.role-card:first-child{ background: #ffcf54; color: #142733; }
+.role-card:first-child :is(.role-go,.role-desc){ color: #384034; }
+.role-card:first-child .role-ico{ background: #142733; color: #ffcf54; }
+.trip-banner{
+  position: relative; isolation: isolate; overflow: hidden;
+  background: #ffde86; color: #102d37; border-radius: 22px;
+  padding: 19px 16px 33px;
+}
+.trip-banner svg{
+  position: absolute; right: -6%; bottom: 9px; height: 91%; z-index: -1;
+  mask-image: linear-gradient(to right, transparent, black 32%);
+}
+.hero-hello{ color: #414935; max-width: 53%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hero-title{ font-size: 26px; max-width: 46%; line-height: 1.06; margin: 5px 0; }
+.searchbar{ position: relative; margin: -20px 10px 0; border-color: var(--line-2); }
+.searchbar input,.row2 > *{ min-width: 0; }
+.search-filter{ flex-shrink: 0; }
+.segmented .tab.active{ background: #ffcf54; color: #102d37; }
+.quick-scroll{ display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); row-gap: 14px; }
+.quick{ width: 100%; min-width: 0; }
+.quick .q-ico{ width: 44px; height: 44px; border-radius: 15px; }
+.feed-header{ flex-wrap: wrap; }
+.small-cards{ scroll-margin-top: calc(var(--safe-top) + var(--top-h) + 12px); }
+#createOrderSheet .row2{ grid-template-columns: minmax(0,2fr) minmax(0,1fr); }
+#sendOrder:disabled{ opacity: .6; cursor: wait; }
+@media (max-width: 400px){
+  #createOrderSheet .row2{ grid-template-columns: 1fr; }
+  .trip-banner svg{ height: 80%; right: -10%; }
+  .hero-title{ font-size: 23px; }
+  .quick{ font-size: 11px; }
+  .segmented .tab{ font-size: 13px; gap: 4px; }
+}

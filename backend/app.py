@@ -226,13 +226,19 @@ def api_orders_create():
         if not data.get(k):
             return jsonify({"ok": False, "error": f"missing_{k}"}), 400
 
+    count = data["people_count"]
+    if isinstance(count, str) and count.strip().isdecimal():
+        count = int(count)
+    if type(count) is not int or not 1 <= count <= 2**53 - 1:
+        return jsonify({"ok": False, "error": "invalid_people_count"}), 400
+
     order = db.create_order({
         "client_phone": str(data.get("client_phone", "")).strip(),
         "client_name": str(data.get("client_name", "")).strip(),
         "from": str(data.get("from", "")).strip(),
         "to": str(data.get("to", "")).strip(),
         "ride_time": str(data.get("ride_time", "")).strip(),
-        "people_count": int(data.get("people_count", 1)),
+        "people_count": count,
         "note": str(data.get("note", "")).strip(),
     })
     return jsonify({"ok": True, "order": order})

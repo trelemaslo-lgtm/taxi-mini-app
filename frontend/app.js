@@ -29,7 +29,8 @@ let wsConnected = false;
 let currentChatPeer = null;
 let typingTimer = null;
 let SEARCH_DEBOUNCE_TIMER = null;
-let FEED_CACHE_KEY = "feed_cache_v1";
+let currentAds = null;
+const FEED_CACHE_KEY = "feed_cache_v1";
 
 // Telegram auth state
 let TG_AUTH = null;
@@ -450,7 +451,6 @@ window.nav = async (where)=>{
   if(where==="map"){
     setActiveNav("map");
     showScreen("screen-map");
-    initMap();
     await loadMapAds();
   }
   if(where==="admin"){
@@ -981,16 +981,28 @@ async function loadAds(useNetwork=true){
   }
 
   try{
-    let list = [];
     if(useNetwork){
-      const res = await fetch(API + "/api/ads");
-      const data = await res.json();
-      list = Array.isArray(data) ? data : [];
-      localStorage.setItem(FEED_CACHE_KEY, JSON.stringify({ ts: Date.now(), list }));
-    }else{
-      const cache = JSON.parse(localStorage.getItem(FEED_CACHE_KEY) || "null");
-      list = Array.isArray(cache?.list) ? cache.list : [];
+      try{
+        const res = await fetch(API + "/api/ads");
+        if(!res.ok) throw new Error("ads_unavailable");
+        const data = await res.json();
+        if(!Array.isArray(data)) throw new Error("invalid_feed");
+        currentAds = data;
+        // A full storage quota should never hide a successful response.
+        try{
+          localStorage.setItem(FEED_CACHE_KEY, JSON.stringify({ ts: Date.now(), list: data }));
+        }catch{}
+      }catch(error){
+        if(!currentAds){
+          const cache = JSON.parse(localStorage.getItem(FEED_CACHE_KEY) || "null");
+          if(!Array.isArray(cache?.list)) throw error;
+          currentAds = cache.list;
+        }
+        toast("Saqlangan e’lonlar ko‘rsatilmoqda", true);
+      }
     }
+    if(!currentAds) return;
+    let list = currentAds;
 
     // feed filter
     list = list.filter(a => (FEED_MODE==="drivers") ? a.role==="driver" : a.role==="client");
@@ -1038,16 +1050,6 @@ async function loadAds(useNetwork=true){
     list.forEach(ad => frag.appendChild(renderCard(ad, geo)));
     cards.replaceChildren(frag);
   }catch(e){
-    try{
-      const cache = JSON.parse(localStorage.getItem(FEED_CACHE_KEY) || "null");
-      const cachedList = Array.isArray(cache?.list) ? cache.list : [];
-      if(cachedList.length){
-        cards.innerHTML = "";
-        cachedList.slice(0,40).forEach(ad => cards.appendChild(renderCard(ad, getGeo())));
-        toast("Internet yo‘q — saqlangan e’lonlar ko‘rsatildi", true);
-        return;
-      }
-    }catch(_e){}
     cards.innerHTML = `<div class="card empty">${ICON("alert")}<div>E’lonlarni yuklab bo‘lmadi</div>
       <button class="btn sm" onclick="loadAds()">${ICON("refresh")} Qayta urinish</button></div>`;
   }
@@ -1288,6 +1290,11 @@ function initMap(){
   if(!el) return;
   if(map) return;
 
+  if(!window.L){
+    el.innerHTML = emptyState("map", "Xarita yuklanmadi. Internetni tekshirib, ilovani qayta oching.");
+    return;
+  }
+  el.replaceChildren();
   map = L.map("mapBox", { zoomControl:false, attributionControl:true }).setView([41.3, 69.2], 11);
   L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom:19, attribution:"© OpenStreetMap" }).addTo(map);
   markersLayer = L.layerGroup().addTo(map);
@@ -1871,12 +1878,18 @@ window.createOrder = async ()=>{
   const from = qs("ord-from")?.value.trim();
   const to = qs("ord-to")?.value.trim();
   const ride_time = qs("ord-time")?.value.trim();
-  const people_count = parseInt(qs("ord-people")?.value || "1", 10);
+  const people_count = Number(qs("ord-people").value);
   const note = qs("ord-note")?.value.trim() || "";
 
-  if(!from || !to || !ride_time || !people_count){
-    return toast("Marshrut + vaqt + odam soni kerak", true);
+  if(!from || !to || !ride_time){
+    return toast("Yo‘nalish va vaqtni kiriting", true);
   }
+  if(!Number.isSafeInteger(people_count) || people_count < 1){
+    return toast("Yo‘lovchilar sonini musbat butun son bilan kiriting", true);
+  }
+  const submit = qs("sendOrder");
+  if(submit.disabled) return;
+  submit.disabled = true;
 
   try{
     const r = await fetch(API + "/api/orders", {
@@ -1893,10 +1906,13 @@ window.createOrder = async ()=>{
 
     toast("📦 Buyurtma yuborildi");
     closeSheet("createOrderSheet");
-    ["ord-from","ord-to","ord-time","ord-people","ord-note"].forEach(id=>{ if(qs(id)) qs(id).value=""; });
-    await loadOrders();
+    ["ord-from","ord-to","ord-time","ord-note"].forEach(id=>{ if(qs(id)) qs(id).value=""; });
+    qs("ord-people").value = "1";
+    loadOrders();
   }catch(e){
-    toast("Buyurtma xatolik", true);
+    toast("Buyurtma tasdiqlanmadi. Safarlarim bo‘limini tekshiring.", true);
+  }finally{
+    submit.disabled = false;
   }
 };
 

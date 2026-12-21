@@ -2,7 +2,7 @@
 <html lang="uz" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#0b0d12" />
   <meta name="format-detection" content="telephone=no" />
   <title>Ingichka Taksi</title>
@@ -26,6 +26,30 @@
         <stop offset="0" stop-color="#FFD84D"/><stop offset="1" stop-color="#FFA21F"/>
       </linearGradient>
     </defs>
+    <symbol id="taxi-scene" viewBox="0 0 360 166">
+      <rect width="360" height="166" fill="#ffde86"/>
+      <circle cx="266" cy="67" r="49" fill="#fff4ce"/>
+      <path fill="#eda254" d="M0 74 64 30 133 80 194 43 288 96 360 41V140H0Z"/>
+      <path fill="#467673" d="M0 51 92 108 147 77 217 109 312 65 360 77V145H0Z"/>
+      <path fill="#17444a" d="M0 93 81 110 162 114 276 103 360 83V166H0Z"/>
+      <path fill="#102d37" d="M0 120H360V166H0Z"/>
+      <path stroke="#ffedb6" stroke-width="3" stroke-dasharray="36 30" d="M0 149H360"/>
+      <g transform="translate(65 5)" stroke="#102d37" stroke-width="3" stroke-linejoin="round">
+        <ellipse cx="116" cy="130" rx="117" ry="6" fill="#091d25" stroke="none"/>
+        <path fill="#ffb51e" d="M98 49 102 37H129L133 49Z"/>
+        <path fill="#ffc328" d="M4 111 9 83 39 76 69 51Q76 46 93 46H132Q145 46 157 55L184 78 219 86Q230 90 230 103V116H4Z"/>
+        <path fill="#224654" d="M53 77 78 55H106V77ZM114 55H133Q141 55 149 61L169 77H114Z"/>
+        <path stroke="#689192" stroke-width="5" d="M92 57 76 75M138 58 122 75"/>
+        <path stroke="#ffe894" d="M12 85H204"/>
+        <path fill="#fff7da" d="M207 91H227L229 100H217Z"/>
+        <path stroke="#db5436" stroke-width="6" d="M11 90V100"/>
+        <path stroke-dasharray="6 6" stroke-width="6" d="M86 94H134M92 100H140"/>
+        <g fill="#132634">
+          <circle cx="48" cy="114" r="19"/><circle cx="184" cy="114" r="19"/>
+          <g fill="#eaf6ef"><circle cx="48" cy="114" r="10"/><circle cx="184" cy="114" r="10"/></g>
+        </g>
+      </g>
+    </symbol>
     <symbol id="i-home" viewBox="0 0 24 24"><path d="M3.5 10.5 12 3.5l8.5 7"/><path d="M5.5 9v10.5a1 1 0 0 0 1 1H10v-6h4v6h3.5a1 1 0 0 0 1-1V9"/></symbol>
     <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
     <symbol id="i-map" viewBox="0 0 24 24"><path d="M9 4.5 3.5 6.8v12.7L9 17.2l6 2.3 5.5-2.3V4.5L15 6.8z"/><path d="M9 4.5v12.7M15 6.8v12.7"/></symbol>
@@ -124,7 +148,7 @@
       <section id="screen-role" class="screen">
         <div class="onboard">
           <div class="onboard-hero">
-            <div class="logo-mark xl"><svg class="i"><use href="#i-car"/></svg></div>
+            <svg class="welcome-art" viewBox="0 0 360 166" aria-hidden="true"><use href="#taxi-scene"/></svg>
             <h1 class="display">Xush kelibsiz</h1>
             <p class="muted">Kim sifatida davom etasiz?</p>
           </div>
@@ -139,7 +163,7 @@
             <button class="role-card" onclick="selectRole('client')">
               <span class="role-ico blue"><svg class="i"><use href="#i-user"/></svg></span>
               <span class="role-name">Yo‘lovchi</span>
-              <span class="role-desc">Mashina topish va buyurtma berish</span>
+              <span class="role-desc">Taksi topish va buyurtma berish</span>
               <svg class="i role-go"><use href="#i-chev-r"/></svg>
             </button>
           </div>
@@ -206,12 +230,15 @@
       <section id="screen-home" class="screen">
 
         <div class="hero">
-          <div class="hero-hello">Salom, <span id="heroName">do‘st</span></div>
-          <div class="hero-title">Bugun qayerga?</div>
+          <div class="trip-banner">
+            <svg aria-hidden="true" viewBox="0 0 360 166"><use href="#taxi-scene"/></svg>
+            <div class="hero-hello">Salom, <span id="heroName">do‘st</span></div>
+            <div class="hero-title">Bugun qayerga?</div>
+          </div>
 
           <div class="searchbar">
             <svg class="i"><use href="#i-search"/></svg>
-            <input id="searchInput" type="search" placeholder="Marshrut, haydovchi yoki raqam" enterkeyhint="search" />
+            <input id="searchInput" aria-label="E’lonlarni qidirish" type="search" placeholder="Yo‘nalish yoki ism" enterkeyhint="search" />
             <button class="search-filter" onclick="openSheet('filterSheet')" aria-label="Filtr"><svg class="i"><use href="#i-filter"/></svg></button>
           </div>
         </div>
@@ -228,11 +255,11 @@
         <div class="quick-scroll">
           <button class="quick" onclick="openSheet('createOrderSheet')"><span class="q-ico accent"><svg class="i"><use href="#i-box"/></svg></span>Buyurtma</button>
           <button class="quick" onclick="openSheet('bookingSheet')"><span class="q-ico blue"><svg class="i"><use href="#i-calendar"/></svg></span>Bron</button>
-          <button class="quick" onclick="scrollToSection('activity', loadOrders)"><span class="q-ico green"><svg class="i"><use href="#i-route"/></svg></span>Safarlarim</button>
-          <button class="quick" onclick="scrollToSection('activity', loadTopDrivers)"><span class="q-ico amber"><svg class="i"><use href="#i-trophy"/></svg></span>Top</button>
-          <button class="quick" onclick="scrollToSection('activity', loadNews)"><span class="q-ico violet"><svg class="i"><use href="#i-news"/></svg></span>Yangilik</button>
-          <button class="quick" onclick="scrollToSection('activity', loadFavorites)"><span class="q-ico pink"><svg class="i"><use href="#i-bookmark"/></svg></span>Saqlangan</button>
-          <button class="quick" onclick="scrollToSection('activity', loadNotifications)"><span class="q-ico teal"><svg class="i"><use href="#i-bell"/></svg></span>Xabarlar</button>
+          <button class="quick" onclick="scrollToSection('ordersList', loadOrders)"><span class="q-ico green"><svg class="i"><use href="#i-route"/></svg></span>Safarlarim</button>
+          <button class="quick" onclick="scrollToSection('topDrivers', loadTopDrivers)"><span class="q-ico amber"><svg class="i"><use href="#i-trophy"/></svg></span>Top</button>
+          <button class="quick" onclick="scrollToSection('newsList', loadNews)"><span class="q-ico violet"><svg class="i"><use href="#i-news"/></svg></span>Yangilik</button>
+          <button class="quick" onclick="scrollToSection('favoritesList', loadFavorites)"><span class="q-ico pink"><svg class="i"><use href="#i-bookmark"/></svg></span>Saqlangan</button>
+          <button class="quick" onclick="scrollToSection('notificationsList', loadNotifications)"><span class="q-ico teal"><svg class="i"><use href="#i-bell"/></svg></span>Xabarlar</button>
           <button class="quick" onclick="openSheet('supportSheet')"><span class="q-ico slate"><svg class="i"><use href="#i-headset"/></svg></span>Yordam</button>
         </div>
 
@@ -749,10 +776,10 @@
         </div>
         <div class="row2">
           <label class="field"><span>Vaqt</span><input id="ord-time" type="datetime-local" /></label>
-          <label class="field"><span>Odam soni</span><input id="ord-people" placeholder="2" inputmode="numeric" /></label>
+          <label class="field"><span>Odam soni</span><input id="ord-people" type="number" min="1" step="1" value="1" inputmode="numeric" /></label>
         </div>
         <label class="field"><span>Izoh</span><input id="ord-note" placeholder="Bolali, yuk bor..." /></label>
-        <button class="btn primary lg full" onclick="createOrder()"><svg class="i"><use href="#i-send"/></svg> Buyurtma yuborish</button>
+        <button class="btn primary lg full" id="sendOrder" onclick="createOrder()"><svg class="i"><use href="#i-send"/></svg> Buyurtma yuborish</button>
       </div>
     </div>
   </div>

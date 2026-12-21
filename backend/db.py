@@ -1,3 +1,4 @@
+import uuid
 import sqlite3
 import time
 import json
@@ -736,7 +737,7 @@ def monetization_overview() -> Dict[str, Any]:
 
 # ---------------- Ride Orders ----------------
 def create_order(data: Dict[str, Any]) -> Dict[str, Any]:
-    order_id = f"ord_{now_ts()}_{abs(hash((data.get('client_phone','') + data.get('from','')))) % 100000}"
+    order_id = f"ord_{uuid.uuid4().hex}"
     now = now_ts()
     conn = get_conn()
     cur = conn.cursor()
