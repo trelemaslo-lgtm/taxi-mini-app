@@ -581,7 +581,7 @@ async function verifyTelegramAuth(){
   if(!initData)return false;
   try{
     const res=await apiFetch(API+"/api/auth/telegram",{method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({initData}),signal:AbortSignal.timeout(15000)});
+      body:JSON.stringify({initData}),signal:AbortSignal.timeout(75000)}); // a sleeping Render instance needs ~50s
     const data=await res.json();
     if(!res.ok || !data.ok)return false;
     TG_AUTH={...data.profile,is_admin:data.is_admin===true,binding:data.binding};
@@ -1274,7 +1274,7 @@ function openChat(phone,name){
 
 // =================== CHAT WS ===================
 async function connectWs(){
-  if(wsConnecting || wsConnected || (ws && ws.readyState === WebSocket.CONNECTING)) return;
+  if(wsConnecting || wsConnected || (ws && ws.readyState <= WebSocket.OPEN)) return; // OPEN: still waiting for "hello"
   const me = getProfile()?.phone;
   if(!me){
     toast("❗ Chat uchun profil kerak", true);
@@ -1285,8 +1285,8 @@ async function connectWs(){
     const res=await apiFetch(API+"/api/chat/ticket",{method:"POST"});
     if(!res.ok)throw Error("chat_not_configured");
     const data=await res.json();
-    ws = new WebSocket(WS_URL);
-    ws.onopen = ()=>ws.send(JSON.stringify({type:"auth",ticket:data.ticket}));
+    const socket = ws = new WebSocket(WS_URL);
+    ws.onopen = ()=>socket.send(JSON.stringify({type:"auth",ticket:data.ticket}));
     ws.onmessage = (ev)=>{
       try{
         const msg = JSON.parse(ev.data);
@@ -1296,12 +1296,13 @@ async function connectWs(){
       }catch(e){}
     };
     ws.onclose = ()=>{
+      if(ws !== socket) return; // a newer connection already replaced this one
       wsConnected = false;
       ws = null;
       scheduleChatReconnect();
     };
     ws.onerror = ()=>{
-      wsConnected = false;
+      if(ws === socket) wsConnected = false;
     };
   }catch(e){
     toast("Chat ulanishi mavjud emas",true);
@@ -2211,7 +2212,7 @@ window.setOrderStatus = async (orderId, status, pin)=>{
       body: JSON.stringify({ actor_phone: p.phone, status, pin })
     });
     const j = await r.json();
-    if(!r.ok || !j.ok){toast(j.error==="invalid_pin"?"PIN noto‘g‘ri":j.error==="pin_locked"?"PIN bloklandi. Admin bilan bog‘laning":"Holat yangilanmadi",true);return false;}
+    if(!r.ok || !j.ok){toast(j.error==="invalid_pin"?"PIN noto‘g‘ri":j.error==="pin_locked"?"PIN bloklandi. Yo‘lovchidan yangi PIN yaratishni so‘rang":"Holat yangilanmadi",true);return false;}
     toast("Safar holati yangilandi");
     await loadOrders();
     return true;

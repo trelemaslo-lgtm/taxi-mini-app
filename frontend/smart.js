@@ -23,7 +23,7 @@ async function startAuthenticatedApp(){
   showScreen("screen-auth");
   qs("bindingForm").hidden=true;
   qs("authReturn").hidden=true;
-  qs("authMessage").textContent="Hisob tekshirilmoqda…";
+  qs("authMessage").textContent="Hisob tekshirilmoqda… Server uyg‘onayotgan bo‘lsa, 1 daqiqagacha kuting.";
   try{
     const ok=await verifyTelegramAuth();
     if(!ok){qs("authMessage").textContent="Telegram orqali ilovani oching yoki internet va bot sozlamalarini tekshiring.";return;}
@@ -155,7 +155,7 @@ async function refreshSmartRide(initial){
     if(!active)await stopSmartGPS();
     renderLocation(ride.location);
     const pinHost=qs("smartPin");
-    if(initial || pinHost.dataset.status!==ride.status || (ride.pin_locked && pinHost.dataset.locked!=="true")){
+    if(initial || pinHost.dataset.status!==ride.status || pinHost.dataset.locked!==String(ride.pin_locked)){
       pinHost.dataset.status=ride.status;
       pinHost.dataset.locked=String(ride.pin_locked);
       pinHost.replaceChildren();
