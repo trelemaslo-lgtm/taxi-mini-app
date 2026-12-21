@@ -135,9 +135,18 @@ with tempfile.TemporaryDirectory() as folder:
         driver.click("#ordersList button[onclick*='done']")
         driver.wait_for_timeout(300)
         assert db.get_order(order["id"])["status"]=="done"
+        # After the ride the passenger gives stars and everyone sees the driver's new average.
+        passenger.evaluate("loadOrders()")
+        passenger.locator(".ride-stars").wait_for()
+        if os.environ.get("SHOT"): passenger.locator(".ride-stars").scroll_into_view_if_needed(); passenger.screenshot(path=os.environ["SHOT"])
+        passenger.click(".ride-stars button[aria-label='4 yulduz']")
+        passenger.locator("#cards .badge",has_text="4.0 (1)").wait_for(state="attached")
+        assert passenger.locator(".ride-stars button.on").count()==4
+        assert db.get_user_stats("456")["rating"]==4
         driver.click("#navProfile")
         driver.wait_for_timeout(450)
         assert "25 000" in driver.inner_text("#driverMetrics")
+        assert driver.inner_text("#pv-rating")=="4.0"
         driver.fill("#driverExpense","10000")
         driver.locator("#driverExpense").press("Tab")
         assert "15 000" in driver.inner_text("#driverNet")
@@ -191,6 +200,14 @@ with tempfile.TemporaryDirectory() as folder:
         fresh.click("#sendAd")
         fresh.locator("#cards .card",has_text="Toshkent").wait_for()
         assert "25 000" in fresh.inner_text("#cards") and "2 kishi" in fresh.inner_text("#cards")
+        # Switching to driver needs no approval and asks for the car details.
+        fresh.evaluate("selectRole('driver')")
+        assert fresh.evaluate("getProfile().role")=="driver"
+        fresh.locator("#editProfileSheet.open").wait_for()
+        fresh.evaluate("closeSheet('editProfileSheet')")
+        assert fresh.evaluate("qs('driverRequestRow').hidden")
+        # If an admin closed the role, the user can still ask for it.
+        fresh.evaluate("TG_AUTH.binding.driver_allowed=0")
         fresh.evaluate("requestDriverApproval()")
         assert fresh.locator("#contactShare").is_hidden() and fresh.locator("#bindingSubmit").is_visible()
         fresh.click("#bindingSubmit")
