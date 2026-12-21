@@ -14,6 +14,16 @@ async function apiFetch(url,options={}){
     showScreen("screen-auth");
     qs("authMessage").textContent="Sessiya tugagan. Telegram ilovasini qayta oching.";
   }
+  // The server no longer knows this account (e.g. its database was reset): sign in again.
+  if(response.status===403 && TG_AUTH?.binding && !authBusy){
+    const body=await response.clone().json().catch(()=>({}));
+    if(body.error==="phone_approval_required" && TG_AUTH?.binding && !authBusy){
+      TG_AUTH=null;
+      const opened=document.querySelector(".sheet-wrap.open");
+      if(opened)closeSheet(opened.id);
+      startAuthenticatedApp();
+    }
+  }
   return response;
 }
 let authBusy=false;
