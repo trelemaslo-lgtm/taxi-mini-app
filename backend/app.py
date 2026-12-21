@@ -382,6 +382,13 @@ def api_ads_create():
 
         if data["role"] not in ("driver", "client"):
             return jsonify({"ok": False, "error": "invalid_role"}), 400
+        # the feed sorts and filters by price, so only a positive whole number is useful
+        price = str(data["price"]).strip()
+        if not (price.isascii() and price.isdigit() and int(price) > 0):
+            return jsonify({"ok": False, "error": "invalid_price"}), 400
+        places = [str(data[k]).strip() for k in ("from", "to")]
+        if not all(places) or places[0].lower() == places[1].lower():
+            return jsonify({"ok": False, "error": "invalid_route"}), 400
         seats = int(data.get("seats") or 0)
         if not 0 <= seats <= 6:
             return jsonify({"ok": False, "error": "invalid_seats"}), 400
@@ -399,10 +406,10 @@ def api_ads_create():
             "carBrand": data.get("carBrand", ""),
             "carNumber": data.get("carNumber", ""),
             "photo": data.get("photo", ""),
-            "from": data.get("from"),
-            "to": data.get("to"),
+            "from": places[0],
+            "to": places[1],
             "type": data.get("type"),
-            "price": data.get("price"),
+            "price": price,
             "seats": seats,
             "seat_layout": layout,
             "comment": data.get("comment", ""),

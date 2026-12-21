@@ -43,11 +43,6 @@ let markersLayer = null;
 // Sounds
 let SFX_ENABLED = localStorage.getItem("sfx") !== "0";
 let HAPTIC_ENABLED = localStorage.getItem("haptic") !== "0";
-const SFX = {
-  tap: new Audio("data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAESsAACJWAAACABAAZGF0YQAAAAA="),
-  ok: new Audio("data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAESsAACJWAAACABAAZGF0YQAAAAA="),
-  err: new Audio("data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAESsAACJWAAACABAAZGF0YQAAAAA="),
-};
 
 /**
  * i18n
@@ -329,53 +324,55 @@ function syncTelegramChrome(theme){
   document.querySelector('meta[name="theme-color"]')?.setAttribute("content", color);
 }
 
-function playSfx(name){
+// One shared audio context: phones allow only a few, and iOS starts one only during a tap.
+let audioCtx = null, sfxPlaying = [];
+function unlockAudio(){
   if(!SFX_ENABLED) return;
   try{
     const Ctx = window.AudioContext || window.webkitAudioContext;
     if(!Ctx) return;
-    const ctx = new Ctx();
+    if(!audioCtx || audioCtx.state === "closed") audioCtx = new Ctx();
+    // also covers "interrupted", iOS's state after a call or after leaving the app
+    if(audioCtx.state !== "running") audioCtx.resume()?.catch?.(()=>{});
+  }catch(e){}
+}
+for(const type of ["touchend","click","keydown"]) document.addEventListener(type, unlockAudio, {capture:true, passive:true});
 
-    const tone = (type, freq, start, dur, gain=0.045)=>{
-      const o = ctx.createOscillator();
-      const g = ctx.createGain();
+// [wave, frequency Hz, start s, length s, volume]; phone speakers barely play below ~300 Hz
+const SFX_TONES = {
+  tap:   [["sine", 620, 0, .05, .09]],
+  ok:    [["triangle", 660, 0, .10, .13], ["triangle", 990, .09, .16, .13]],
+  err:   [["triangle", 440, 0, .12, .15], ["triangle", 330, .12, .18, .15]],
+  notif: [["sine", 880, 0, .09, .12], ["sine", 1175, .10, .14, .12]],
+  swipe: [["sine", 480, 0, .06, .05]],
+};
+function playSfx(name){
+  if(!SFX_ENABLED) return;
+  unlockAudio();
+  const ctx = audioCtx;
+  if(!ctx) return;
+  const play = ()=>{
+    // the newest sound replaces the previous one instead of mixing with it
+    sfxPlaying.forEach(g => g.disconnect());
+    sfxPlaying = (SFX_TONES[name] || SFX_TONES.tap).map(([type, freq, start, dur, gain])=>{
+      const at = ctx.currentTime + start;
+      const o = ctx.createOscillator(), g = ctx.createGain();
       o.type = type;
-      o.frequency.setValueAtTime(freq, ctx.currentTime + start);
+      o.frequency.setValueAtTime(freq, at);
+      g.gain.setValueAtTime(0.0001, at);
+      g.gain.exponentialRampToValueAtTime(gain, at + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
       o.connect(g); g.connect(ctx.destination);
-      g.gain.setValueAtTime(0.0001, ctx.currentTime + start);
-      g.gain.exponentialRampToValueAtTime(gain, ctx.currentTime + start + 0.01);
-      g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + start + dur);
-      o.start(ctx.currentTime + start);
-      o.stop(ctx.currentTime + start + dur + 0.01);
-    };
-
-    // 1) Tap: 30-60ms soft glass pop
-    if(name === "tap") tone("sine", 380, 0, 0.05, 0.028);
-
-    // 2) Success: 2-step clean ding, 120-200ms
-    else if(name === "ok"){
-      tone("triangle", 520, 0.00, 0.09, 0.034);
-      tone("triangle", 720, 0.09, 0.10, 0.032);
-    }
-
-    // 3) Error: soft thud/buzz, calm
-    else if(name === "err"){
-      tone("sawtooth", 170, 0.00, 0.12, 0.03);
-      tone("triangle", 130, 0.09, 0.10, 0.022);
-    }
-
-    // 4) Notification: minimalist tick
-    else if(name === "notif") tone("sine", 640, 0.00, 0.07, 0.02);
-
-    // 5) Swipe / navigation: light whoosh vibe
-    else if(name === "swipe"){
-      tone("triangle", 260, 0.00, 0.08, 0.02);
-      tone("sine", 180, 0.05, 0.09, 0.018);
-    }
-
-    else tone("sine", 340, 0, 0.06, 0.025);
-
-    setTimeout(()=>ctx.close(), 360);
+      o.start(at);
+      o.stop(at + dur + 0.02);
+      return g;
+    });
+  };
+  try{
+    if(ctx.state === "running") return play();
+    // still waking up: play only if it is ready soon, never as a late surprise
+    const asked = Date.now();
+    ctx.resume()?.then(()=>{ if(ctx.state === "running" && Date.now()-asked < 400) play(); }).catch(()=>{});
   }catch(e){}
 }
 
@@ -956,6 +953,7 @@ function initToggles(){
     sfxToggle.checked = SFX_ENABLED;
     sfxToggle.onchange = ()=>{
       SFX_ENABLED = sfxToggle.checked;
+      if(!SFX_ENABLED){ sfxPlaying.forEach(g => g.disconnect()); sfxPlaying = []; }
       localStorage.setItem("sfx", SFX_ENABLED ? "1" : "0");
       playSfx("tap");
     };
@@ -1196,7 +1194,7 @@ function renderCard(ad, geo){
 
     <div class="card-info">
       <div class="badge ${ad.type==="now" ? "hot" : ""}">${ICON(typeIcon)}${escapeHtml(typeLabel)}</div>
-      <div class="badge">${ICON("seat")}${escapeHtml(String(ad.seats ?? 0))} joy</div>
+      <div class="badge">${ICON("seat")}${escapeHtml(String(ad.seats ?? 0))} ${isDriver ? "joy" : "kishi"}</div>
       ${dist ? `<div class="badge">${ICON("pin")}${dist}</div>` : ""}
       <div class="badge">${ICON("eye")}${escapeHtml(String(ad.views ?? 0))}</div>
       ${ad.created_at ? `<div class="badge">${escapeHtml(timeAgo(ad.created_at))}</div>` : ""}
@@ -1463,6 +1461,19 @@ window.loadMapAds = async ()=>{
 };
 
 // =================== PUBLISH AD ===================
+// "25000", "25 000", "25,000", "25.000 so‘m" -> 25000; anything unclear -> null
+function parsePrice(value){
+  let s = String(value || "").replace(/\s/g, "").replace(/so.?m$/i, "");
+  if(/^\d{1,3}([.,]\d{3})+$/.test(s)) s = s.replace(/[.,]/g, "");
+  const n = Number(s);
+  return /^\d+$/.test(s) && n > 0 && Number.isSafeInteger(n) ? n : null;
+}
+const AD_ERRORS = {
+  driver_approval_required: "Haydovchi e’loni uchun admin ruxsati kerak",
+  phone_approval_required: "Hisobni qayta tasdiqlang. E’lon matni saqlanib turadi.",
+  identity_mismatch: "Profil raqami hisobga mos emas. Ilovani qayta oching.",
+  telegram_auth_required: "Sessiya tugagan. Ilovani Telegram’dan qayta oching.",
+};
 window.publishAd = async ()=>{
   playSfx("tap");
   const profile = getProfile();
@@ -1474,18 +1485,21 @@ window.publishAd = async ()=>{
   const from = qs("ad-from")?.value.trim();
   const to = qs("ad-to")?.value.trim();
   const type = qs("ad-type")?.value;
-  const price = qs("ad-price")?.value.replace(/\s/g, "");
+  const priceText = qs("ad-price")?.value.trim();
+  const price = parsePrice(priceText);
   const seats = qs("ad-seats")?.value.trim();
   const comment = qs("ad-comment")?.value.trim();
 
-  if(!from || !to || !price){
-    toast("❗ A, B, narx shart", true);
+  if(!from || !to || !priceText){
+    toast("Qayerdan, qayerga va narxni kiriting", true);
     return;
   }
-
-  if(!/^\d+$/.test(price) || Number(price)<1 || !Number.isSafeInteger(Number(price))) return toast("Narxni raqam bilan kiriting", true);
+  if(from.toLowerCase() === to.toLowerCase()) return toast("Qayerdan va qayerga bir xil bo‘lmasin", true);
+  if(!price) return toast("Narxni butun son bilan yozing, masalan 25000", true);
   const seatsNum = Number(seats);
-  if(!Number.isInteger(seatsNum) || seatsNum < 0 || seatsNum > 4) return toast("Joy soni 0 dan 4 gacha bo‘lishi kerak", true);
+  if(!Number.isInteger(seatsNum) || seatsNum < 1 || seatsNum > 4){
+    return toast(profile.role === "driver" ? "Bo‘sh joy sonini kiriting: 1 dan 4 gacha" : "Necha kishi ekanini kiriting: 1 dan 4 gacha", true);
+  }
   const submit = qs("sendAd");
   if(submit.disabled) return;
   submit.disabled = true;
@@ -1501,7 +1515,7 @@ window.publishAd = async ()=>{
     carNumber: profile.carNumber || "",
     photo: profile.photo || "",
     from, to, type,
-    price, seats: seatsNum,
+    price: String(price), seats: seatsNum,
     seat_layout: qs("seatLayoutEnabled").checked && profile.role === "driver" ? selectedAdSeats() : null,
     comment,
     lat: geo?.lat || null,
@@ -1515,10 +1529,7 @@ window.publishAd = async ()=>{
       body: JSON.stringify(payload)
     });
     const j = await r.json().catch(()=>({}));
-    if(!r.ok){
-      console.log("publish fail", r.status, j);
-      throw new Error("publish fail");
-    }
+    if(!r.ok) return toast(AD_ERRORS[j.error] || "E’lon joylanmadi. Ma’lumotlarni tekshirib, qayta urining.", true);
 
     closeSheet("createAdSheet");
     toast("✅ E’lon joylandi");
@@ -1529,10 +1540,12 @@ window.publishAd = async ()=>{
     qs("seatLayoutEnabled").checked=false;
     prepareAdSeatPicker();
     qs("ad-comment").value="";
+    // show the tab the new ad is in, otherwise passengers never saw their own ad
+    switchFeed(profile.role === "driver" ? "drivers" : "clients");
     loadAds();
     renderMyAds();
   }catch(e){
-    toast("E’lon berishda xatolik", true);
+    toast("Serverga ulanib bo‘lmadi. Qayta urinib ko‘ring.", true);
   }finally{ submit.disabled = false; }
 };
 
@@ -1564,7 +1577,7 @@ async function renderMyAds(){
         </div>
         <div class="order-meta">
           <div class="badge">${ICON("cash")}${escapeHtml(moneyPretty(ad.price))} so‘m</div>
-          <div class="badge">${ICON("seat")}${escapeHtml(String(ad.seats||0))} joy</div>
+          <div class="badge">${ICON("seat")}${escapeHtml(String(ad.seats||0))} ${ad.role==="client" ? "kishi" : "joy"}</div>
           <div class="badge">${ICON("eye")}${escapeHtml(String(ad.views||0))}</div>
         </div>
       `;

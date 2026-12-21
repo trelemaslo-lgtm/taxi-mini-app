@@ -179,11 +179,31 @@ with tempfile.TemporaryDirectory() as folder:
         fresh.click("#screen-role button[onclick*='client']")
         fresh.click("#screen-profile button[onclick='saveProfile()']")
         fresh.locator("#screen-home.active").wait_for()
+        # A passenger's own ad is visible right after publishing.
+        fresh.click("#navCreate")
+        assert fresh.text_content("#adSeatsLabel")=="Necha kishi"
+        for field,value in (("from","Ingichka"),("to","Toshkent"),("price","25,000"),("seats","")):
+            fresh.fill("#ad-"+field,value)
+        fresh.click("#sendAd")   # people count is missing
+        fresh.wait_for_timeout(200)
+        assert fresh.locator("#createAdSheet.open").count()==1
+        fresh.fill("#ad-seats","2")
+        fresh.click("#sendAd")
+        fresh.locator("#cards .card",has_text="Toshkent").wait_for()
+        assert "25 000" in fresh.inner_text("#cards") and "2 kishi" in fresh.inner_text("#cards")
         fresh.evaluate("requestDriverApproval()")
         assert fresh.locator("#contactShare").is_hidden() and fresh.locator("#bindingSubmit").is_visible()
         fresh.click("#bindingSubmit")
         fresh.wait_for_timeout(300)
         assert smart.requests_list()[0]["telegram_id"]=="7"
+        # If the server forgets the account, the app offers to share the number again.
+        with db.get_conn() as conn: conn.execute("DELETE FROM account_bindings WHERE telegram_id='7'")
+        fresh.evaluate("startAuthenticatedApp()")
+        fresh.click("#contactShare")
+        fresh.locator("#screen-home.active").wait_for()
+        with db.get_conn() as conn: conn.execute("DELETE FROM account_bindings WHERE telegram_id='7'")
+        fresh.evaluate("loadAds()")
+        fresh.locator("#contactShare").wait_for()
         assert not errors,errors
         print("SMART browser integration passed")
         browser.close()

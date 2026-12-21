@@ -281,3 +281,14 @@ class OrderTests(unittest.TestCase):
         self.assertEqual(self.share(52,signed_contact(52,"+998901112244")).status_code,409)
         self.assertEqual(self.share(51,signed_contact(51,"998909999999")).status_code,409)
         self.assertEqual(smart.binding("51")["phone"],"+998901112244")
+
+    def test_ad_price_and_route_are_checked(self):
+        self.assertEqual(self.share(60,signed_contact(60,"998901110060")).status_code,200)
+        ad={"role":"client","name":"P","phone":"+998901110060","from":" Ingichka ","to":"Samarqand","type":"now","price":25000,"seats":1}
+        post=lambda **kw:self.client.post("/api/ads",json={**ad,**kw},headers=auth_headers(60))
+        for bad in ({"price":"abc"},{"price":"-5"},{"price":"12.5"},{"price":"0"},{"price":"\u0662"},{"from":"  "},{"to":"ingichka"}):
+            with self.subTest(bad=bad):
+                self.assertEqual(post(**bad).status_code,400)
+        self.assertEqual(post().status_code,200)
+        ads=self.client.get("/api/ads",headers=auth_headers(60)).json
+        self.assertEqual([(x["from"],x["price"]) for x in ads],[("Ingichka","25000")])

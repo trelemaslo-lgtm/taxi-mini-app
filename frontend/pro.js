@@ -43,6 +43,7 @@ function selectedAdSeats(){return [...adSeats];}
 function prepareAdSeatPicker(){
   const driver=getProfile()?.role==="driver";
   qs("adSeatPicker").hidden=!driver;
+  qs("adSeatsLabel").textContent=driver?"Bo‘sh joy":"Necha kishi";
   const enabled=driver && qs("seatLayoutEnabled").checked;
   qs("adSeatMap").hidden=!enabled;
   qs("ad-seats").readOnly=enabled;
