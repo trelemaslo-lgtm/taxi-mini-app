@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#0b0d12" />
   <meta name="format-detection" content="telephone=no" />
-  <title>Ingichka Taksi</title>
+  <title>Ingichka Taksi PRO</title>
 
   <!-- Telegram Mini App SDK -->
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
@@ -130,7 +130,7 @@
       <div class="brand">
         <div class="logo-mark"><svg class="i"><use href="#i-car"/></svg></div>
         <div class="brand-titles">
-          <div class="brand-title">Ingichka Taksi</div>
+          <div class="brand-title">Ingichka Taksi <span class="pro-label">PRO</span></div>
           <div class="brand-sub"><span class="live-dot"></span>Onlayn xizmat</div>
         </div>
       </div>
@@ -263,6 +263,11 @@
           <button class="quick" onclick="openSheet('supportSheet')"><span class="q-ico slate"><svg class="i"><use href="#i-headset"/></svg></span>Yordam</button>
         </div>
 
+        <div id="tripIsland" class="trip-island" hidden></div>
+        <div class="pro-tools">
+          <button class="pro-tile" onclick="openSheet('placesSheet')"><svg class="i"><use href="#i-pin"/></svg><span>Manzillarim<small>Uy va ish</small></span></button>
+          <button class="pro-tile" onclick="openSheet('radarSheet')"><svg class="i"><use href="#i-search"/></svg><span>Narx radari<small>Yo‘nalishni kuzatish</small></span></button>
+        </div>
         <div class="feed-header">
           <div class="section-title">E’lonlar</div>
           <div class="feed-chips">
@@ -278,7 +283,7 @@
         </div>
 
         <div id="activity" class="activity-head">
-          <h2 class="section-title">Faoliyat</h2>
+          <h2 class="section-title">Faoliyat</h2><button class="icon-btn" aria-label="Faoliyatni yangilash" onclick="showActivity(qs('activitySelect').value)"><svg class="i"><use href="#i-refresh"/></svg></button>
           <select id="activitySelect" aria-label="Faoliyat bo‘limi">
             <option value="ordersList">Safarlarim</option>
             <option value="bookingsList">Bronlarim</option>
@@ -399,6 +404,14 @@
           </button>
         </div>
 
+        <div id="driverDesk" class="panel pro-desk" hidden>
+          <div class="panel-head"><h2 class="section-title">Haydovchi kabineti</h2><button class="icon-btn" aria-label="Yangilash" onclick="loadDriverDesk()"><svg class="i"><use href="#i-refresh"/></svg></button></div>
+          <div id="driverMetrics" class="driver-metrics"></div>
+          <div id="weeklyChart" class="weekly-chart"></div>
+          <label class="field"><span>Bugungi xarajat (so‘m)</span><input id="driverExpense" type="number" min="0" step="1" inputmode="numeric" placeholder="0"></label>
+          <div id="driverNet" class="strong"></div>
+          <p class="hint">Hisob faqat yakunlangan va kelishilgan narxi bor safarlardan. To‘lov tasdig‘i mavjud emas.</p>
+        </div>
         <!-- CAR GALLERY -->
         <div class="panel">
           <div class="panel-head">
@@ -527,7 +540,7 @@
   <!-- ============== SHEETS ============== -->
 
   <!-- CREATE AD -->
-  <div id="detailSheet" class="sheet-wrap" onclick="sheetOutside(event,'detailSheet')">
+<div id="placesSheet" class="sheet-wrap" onclick="sheetOutside(event,'placesSheet')"><div class="bottom-sheet"><div class="sheet-grip"></div><div class="sheet-head"><div class="sheet-head-title">Saqlangan manzillar</div><button class="icon-btn" onclick="closeSheet('placesSheet')" aria-label="Yopish"><svg class="i"><use href="#i-x"/></svg></button></div><div class="sheet-body form-grid"><label class="field"><span>Uy</span><input id="savedHome" placeholder="Ingichka"></label><label class="field"><span>Ish</span><input id="savedWork" placeholder="Kattaqo‘rg‘on"></label><button class="btn primary" onclick="savePlaces()">Saqlash</button><button class="btn" onclick="usePlaces(false)">Uy → Ish</button><button class="btn" onclick="usePlaces(true)">Ish → Uy</button><p class="hint">Faqat shu qurilmada saqlanadi.</p></div></div></div><div id="radarSheet" class="sheet-wrap" onclick="sheetOutside(event,'radarSheet')"><div class="bottom-sheet"><div class="sheet-grip"></div><div class="sheet-head"><div class="sheet-head-title">Narx radari</div><button class="icon-btn" onclick="closeSheet('radarSheet')" aria-label="Yopish"><svg class="i"><use href="#i-x"/></svg></button></div><div class="sheet-body form-grid"><label class="field"><span>Qayerdan</span><input id="radarFrom"></label><label class="field"><span>Qayerga</span><input id="radarTo"></label><label class="field"><span>Maksimal narx</span><input type="number" min="1" id="radarPrice"></label><button class="btn primary" onclick="saveRadar()">Kuzatish</button><button class="btn" onclick="clearRadar()">Kuzatishni to‘xtatish</button><div id="radarResults"></div><p class="hint">Ilova ochiq bo‘lganda, e’lonlar yangilanganda ishlaydi.</p></div></div></div>  <div id="detailSheet" class="sheet-wrap" onclick="sheetOutside(event,'detailSheet')">
     <div class="bottom-sheet">
       <div class="sheet-grip"></div>
       <div class="sheet-head">
@@ -583,6 +596,7 @@
           <input id="ad-comment" placeholder="Masalan: yukxona bo‘sh" />
         </label>
 
+        <div id="adSeatPicker" hidden><label class="seat-enable"><input id="seatLayoutEnabled" type="checkbox"> Aniq bo‘sh o‘rindiqlarni belgilash (4 joyli avtomobil)</label><div id="adSeatMap"></div></div>
         <button class="btn primary lg full" id="sendAd" onclick="publishAd()"><svg class="i"><use href="#i-check"/></svg> E’lon berish</button>
 
         <p class="hint"><svg class="i inline"><use href="#i-clock"/></svg> E’lon 60 daqiqadan so‘ng avtomatik o‘chadi.</p>
@@ -806,7 +820,7 @@
           <label class="field"><span>Vaqt</span><input id="ord-time" type="datetime-local" /></label>
           <label class="field"><span>Odam soni</span><input id="ord-people" type="number" min="1" step="1" value="1" inputmode="numeric" /></label>
         </div>
-        <label class="field"><span>Izoh</span><input id="ord-note" placeholder="Bolali, yuk bor..." /></label>
+        <label class="field"><span>Taklif qilayotgan narxingiz (ixtiyoriy)</span><input id="ord-price" type="number" min="1" max="1000000000" step="1" placeholder="25000"></label><label class="field"><span>Izoh</span><input id="ord-note" placeholder="Bolali, yuk bor..." /></label>
         <button class="btn primary lg full" id="sendOrder" onclick="createOrder()"><svg class="i"><use href="#i-send"/></svg> Buyurtma yuborish</button>
       </div>
     </div>
@@ -827,8 +841,9 @@
           <label class="field"><span>Vaqt</span><input id="book-time" type="datetime-local" /></label>
           <label class="field"><span>Joy soni</span><input id="book-seats" type="number" min="1" step="1" value="1" inputmode="numeric" /></label>
         </div>
+        <div id="bookingSeatMap" hidden></div><div id="bookingEstimate" class="seat-estimate" hidden></div>
         <button class="btn primary lg full" id="sendBooking" onclick="createBookingPro()"><svg class="i"><use href="#i-calendar"/></svg> Bron qilish</button>
-        <p class="hint">Safardan 30 daqiqa oldin eslatma keladi.</p>
+        <p class="hint">Bron so‘rovi serverda saqlanadi. Eslatma bot sozlamalariga bog‘liq.</p>
       </div>
     </div>
   </div>
@@ -850,5 +865,6 @@
   </div>
 
   <script defer src="./app.js"></script>
+  <script defer src="./pro.js"></script>
 </body>
 </html>

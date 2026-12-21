@@ -314,6 +314,11 @@ def init_db() -> None:
     )
     """)
 
+    # Additive migration: NULL layout preserves count-only legacy ads.
+    for table, column in (("ads", "seat_layout"), ("bookings", "seat_ids"), ("ride_orders", "desired_price")):
+        columns = {r["name"] for r in cur.execute(f"PRAGMA table_info({table})")}
+        if column not in columns:
+            cur.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
     conn.commit()
     conn.close()
 
@@ -336,6 +341,8 @@ def insert_ad(ad: Dict[str, Any]) -> None:
         ad.get("lat", None), ad.get("lng", None),
         int(ad["created_at"])
     ))
+    if ad.get("seat_layout") is not None:
+        cur.execute("UPDATE ads SET seat_layout=? WHERE id=?", (json.dumps(ad["seat_layout"]), ad["id"]))
     conn.commit()
     conn.close()
 
@@ -366,6 +373,7 @@ def list_ads() -> List[Dict[str, Any]]:
             "type": r["type"],
             "price": r["price"],
             "seats": r["seats"],
+            "seat_layout": json.loads(r["seat_layout"]) if r["seat_layout"] is not None else None,
             "comment": r["comment"],
             "lat": r["lat"],
             "lng": r["lng"],
@@ -398,6 +406,7 @@ def get_ad(ad_id: str) -> Optional[Dict[str, Any]]:
         "type": row["type"],
         "price": row["price"],
         "seats": row["seats"],
+        "seat_layout": json.loads(row["seat_layout"]) if row["seat_layout"] is not None else None,
         "comment": row["comment"],
         "lat": row["lat"],
         "lng": row["lng"],
@@ -408,7 +417,7 @@ def get_ad(ad_id: str) -> Optional[Dict[str, Any]]:
 def update_seats(ad_id: str, seats: int) -> bool:
     conn = get_conn()
     cur = conn.cursor()
-    cur.execute("UPDATE ads SET seats=? WHERE id=?", (int(seats), ad_id))
+    cur.execute("UPDATE ads SET seats=? WHERE id=? AND seat_layout IS NULL", (int(seats), ad_id))
     conn.commit()
     ok = cur.rowcount > 0
     conn.close()
@@ -764,6 +773,8 @@ def create_order(data: Dict[str, Any]) -> Dict[str, Any]:
       now,
       now
     ))
+    if data.get("desired_price"):
+        cur.execute("UPDATE ride_orders SET desired_price=? WHERE id=?", (str(data["desired_price"]), order_id))
     cur.execute("INSERT INTO order_events (order_id, event_type, actor_phone, payload, created_at) VALUES (?,?,?,?,?)",
                 (order_id, "created", str(data.get("client_phone", "")), "", now))
     conn.commit()
@@ -784,6 +795,7 @@ def _row_to_order(row: Any) -> Dict[str, Any]:
       "status": row["status"],
       "driver_phone": row["driver_phone"],
       "offer_price": row["offer_price"],
+      "desired_price": row["desired_price"],
       "cancel_reason": row["cancel_reason"],
       "canceled_by": row["canceled_by"],
       "created_at": row["created_at"],
@@ -810,8 +822,10 @@ def list_orders(phone: str = "", role: str = "") -> List[Dict[str, Any]]:
         q += " WHERE client_phone=?"
         params.append(phone)
     elif role == "driver" and phone:
-        q += " WHERE (driver_phone=? OR status='pending')"
-        params.append(phone)
+        q += """ WHERE (driver_phone=? OR (status='pending' AND client_phone<>?
+            AND NOT EXISTS (SELECT 1 FROM order_events e WHERE e.order_id=ride_orders.id
+              AND e.actor_phone=? AND e.event_type='rejected')))"""
+        params.extend([phone,phone,phone])
     elif phone:
         q += " WHERE client_phone=? OR driver_phone=?"
         params.extend([phone, phone])
@@ -821,54 +835,55 @@ def list_orders(phone: str = "", role: str = "") -> List[Dict[str, Any]]:
     return [_row_to_order(r) for r in rows]
 
 
-def respond_order(order_id: str, driver_phone: str, action: str, offer_price: str = "", reason: str = "") -> Optional[Dict[str, Any]]:
-    order = get_order(order_id)
-    if not order:
-        return None
-    if order["status"] != "pending":
-        return order
-
-    now = now_ts()
+def change_order(order_id, where, args, updates, values, event, actor, payload=""):
+    """Atomic transition. Callers supply fixed SQL predicates, never user SQL."""
     conn = get_conn()
-    cur = conn.cursor()
-    if action == "accept":
-        cur.execute("UPDATE ride_orders SET status='accepted', driver_phone=?, offer_price=?, updated_at=? WHERE id=?", (driver_phone, offer_price, now, order_id))
-        payload = json_dumps({"offer_price": offer_price})
-        ev = "accepted"
-    else:
-        cur.execute("UPDATE ride_orders SET status='pending', updated_at=? WHERE id=?", (now, order_id))
-        payload = json_dumps({"reason": reason})
-        ev = "rejected"
-    cur.execute("INSERT INTO order_events (order_id, event_type, actor_phone, payload, created_at) VALUES (?,?,?,?,?)", (order_id, ev, driver_phone, payload, now))
-    conn.commit(); conn.close()
+    try:
+        with conn:
+            cur = conn.execute(
+                f"UPDATE ride_orders SET {updates}, updated_at=? WHERE id=? AND ({where})",
+                (*values, now_ts(), order_id, *args))
+            if cur.rowcount != 1:
+                return None
+            conn.execute(
+                "INSERT INTO order_events (order_id,event_type,actor_phone,payload,created_at) VALUES (?,?,?,?,?)",
+                (order_id,event,actor,payload,now_ts()))
+    finally:
+        conn.close()
     return get_order(order_id)
 
 
-def update_order_status(order_id: str, status: str, actor_phone: str) -> Optional[Dict[str, Any]]:
-    allowed = {"accepted", "on_the_way", "done"}
-    if status not in allowed:
-        return None
-    order = get_order(order_id)
-    if not order:
-        return None
-    now = now_ts()
-    conn = get_conn(); cur = conn.cursor()
-    cur.execute("UPDATE ride_orders SET status=?, updated_at=? WHERE id=?", (status, now, order_id))
-    cur.execute("INSERT INTO order_events (order_id, event_type, actor_phone, payload, created_at) VALUES (?,?,?,?,?)", (order_id, status, actor_phone, "", now))
-    conn.commit(); conn.close()
-    return get_order(order_id)
+def respond_order(order_id, driver_phone, action, offer_price="", reason=""):
+    if action == "reject":
+        # Declining an open request must not cancel it for other drivers.
+        return change_order(order_id, "status='pending' AND client_phone<>?", (driver_phone,),
+                            "status='pending'", (), "rejected",driver_phone)
+    return change_order(order_id, "status='pending' AND client_phone<>?", (driver_phone,),
+                        "status='offered',driver_phone=?,offer_price=?", (driver_phone,offer_price),
+                        "offered",driver_phone)
 
 
-def cancel_order(order_id: str, actor_phone: str, reason: str) -> Optional[Dict[str, Any]]:
-    order = get_order(order_id)
-    if not order:
+def decide_offer(order_id, client_phone, accept):
+    if accept:
+        return change_order(order_id, "status='offered' AND client_phone=?", (client_phone,),
+                            "status='accepted'", (), "accepted", client_phone)
+    return change_order(order_id, "status='offered' AND client_phone=?", (client_phone,),
+                        "status='pending',driver_phone='',offer_price=''", (), "offer_declined", client_phone)
+
+
+def update_order_status(order_id, status, actor_phone):
+    previous = {"on_the_way": "accepted", "done": "on_the_way"}.get(status)
+    if not previous:
         return None
-    now = now_ts()
-    conn = get_conn(); cur = conn.cursor()
-    cur.execute("UPDATE ride_orders SET status='canceled', canceled_by=?, cancel_reason=?, updated_at=? WHERE id=?", (actor_phone, reason, now, order_id))
-    cur.execute("INSERT INTO order_events (order_id, event_type, actor_phone, payload, created_at) VALUES (?,?,?,?,?)", (order_id, "canceled", actor_phone, json_dumps({"reason": reason}), now))
-    conn.commit(); conn.close()
-    return get_order(order_id)
+    return change_order(order_id, "status=? AND driver_phone=?", (previous,actor_phone),
+                        "status=?", (status,), status, actor_phone)
+
+
+def cancel_order(order_id, actor_phone, reason):
+    return change_order(order_id,
+                        "status IN ('pending','offered','accepted','on_the_way') AND (client_phone=? OR driver_phone=?)",
+                        (actor_phone,actor_phone), "status='canceled',canceled_by=?,cancel_reason=?",
+                        (actor_phone,reason),"canceled",actor_phone)
 
 
 def order_stats() -> Dict[str, Any]:
@@ -1045,27 +1060,43 @@ def list_notifications(user_phone: str) -> List[Dict[str, Any]]:
 
 
 # ---------------- Booking / Route Subscription / Moderation ----------------
-def create_booking(ad_id: str, client_phone: str, driver_phone: str, booking_time: str, seats: int) -> Optional[Dict[str, Any]]:
+def create_booking(ad_id: str, client_phone: str, driver_phone: str, booking_time: str, seats: int, seat_ids=None) -> Optional[Dict[str, Any]]:
     bid = f"book_{uuid.uuid4().hex}"
     conn = get_conn()
     try:
         # Claim seats and create the booking in a single SQLite transaction.
         with conn:
+            selected = None
             if ad_id:
-                changed = conn.execute("""
-                    UPDATE ads SET seats = seats - ?
-                    WHERE id = ? AND phone = ? AND role = 'driver' AND seats >= ?
-                    AND NOT EXISTS (SELECT 1 FROM hidden_ads WHERE ad_id = ads.id)
-                """, (seats, ad_id, driver_phone, seats))
-                if changed.rowcount != 1:
+                conn.execute("BEGIN IMMEDIATE")
+                ad = conn.execute("""SELECT seats, seat_layout FROM ads
+                    WHERE id=? AND phone=? AND role='driver'
+                    AND NOT EXISTS (SELECT 1 FROM hidden_ads WHERE ad_id=ads.id)""",
+                    (ad_id,driver_phone)).fetchone()
+                if not ad or ad["seats"] < seats:
                     return None
+                layout = json.loads(ad["seat_layout"]) if ad["seat_layout"] is not None else None
+                if layout is not None:
+                    selected = seat_ids if seat_ids is not None else layout[:seats]
+                    if len(selected) != seats or not set(selected).issubset(layout):
+                        return None
+                    remaining = [seat for seat in layout if seat not in selected]
+                    conn.execute("UPDATE ads SET seats=?,seat_layout=? WHERE id=?",
+                                 (len(remaining),json.dumps(remaining),ad_id))
+                elif seat_ids is not None:
+                    return None
+                else:
+                    conn.execute("UPDATE ads SET seats=seats-? WHERE id=?", (seats,ad_id))
+            elif seat_ids is not None:
+                return None
             conn.execute("""
-                INSERT INTO bookings (id, ad_id, client_phone, driver_phone, booking_time, seats, status, created_at)
-                VALUES (?,?,?,?,?,?,?,?)
-            """, (bid, ad_id, client_phone, driver_phone, booking_time, seats, "pending", now_ts()))
+                INSERT INTO bookings (id, ad_id, client_phone, driver_phone, booking_time, seats, status, created_at, seat_ids)
+                VALUES (?,?,?,?,?,?,?,?,?)
+            """, (bid,ad_id,client_phone,driver_phone,booking_time,seats,"pending",now_ts(),
+                  json.dumps(selected) if selected is not None else None))
     finally:
         conn.close()
-    return {"id": bid}
+    return {"id": bid, "seat_ids": selected}
 
 
 def add_route_subscription(user_phone: str, from_place: str, to_place: str) -> Dict[str, Any]:
@@ -1120,14 +1151,14 @@ def list_bookings(client_phone: str = "", driver_phone: str = "") -> List[Dict[s
     q += " ORDER BY created_at DESC"
     rows = cur.execute(q, tuple(params)).fetchall()
     conn.close()
-    return [{"id":r["id"],"ad_id":r["ad_id"],"client_phone":r["client_phone"],"driver_phone":r["driver_phone"],"booking_time":r["booking_time"],"seats":r["seats"],"status":r["status"],"created_at":r["created_at"]} for r in rows]
+    return [{"id":r["id"],"ad_id":r["ad_id"],"client_phone":r["client_phone"],"driver_phone":r["driver_phone"],"booking_time":r["booking_time"],"seats":r["seats"],"seat_ids":json.loads(r["seat_ids"]) if r["seat_ids"] is not None else None,"status":r["status"],"created_at":r["created_at"]} for r in rows]
 
 
 def driver_calendar(driver_phone: str) -> List[Dict[str, Any]]:
     conn = get_conn(); cur = conn.cursor()
-    rows = cur.execute("SELECT id, booking_time, seats, status, client_phone FROM bookings WHERE driver_phone=? AND status!='canceled' ORDER BY booking_time ASC", (driver_phone,)).fetchall()
+    rows = cur.execute("SELECT id, booking_time, seats, seat_ids, status, client_phone FROM bookings WHERE driver_phone=? AND status!='canceled' ORDER BY booking_time ASC", (driver_phone,)).fetchall()
     conn.close()
-    return [{"id":r["id"],"booking_time":r["booking_time"],"seats":r["seats"],"status":r["status"],"client_phone":r["client_phone"]} for r in rows]
+    return [{"id":r["id"],"booking_time":r["booking_time"],"seats":r["seats"],"seat_ids":json.loads(r["seat_ids"]) if r["seat_ids"] is not None else None,"status":r["status"],"client_phone":r["client_phone"]} for r in rows]
 
 
 def due_booking_reminders(within_minutes: int = 30) -> List[Dict[str, Any]]:

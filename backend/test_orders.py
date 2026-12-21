@@ -56,3 +56,59 @@ class OrderTests(unittest.TestCase):
         self.assertEqual(len(db.list_bookings()), 1)
         self.assertEqual(book(1, ad=""), 200)
         self.assertEqual(db.get_ad("trip")["seats"], 1)
+
+    def test_seat_map_reservation_and_legacy_booking(self):
+        db.insert_ad({"id":"mapped","role":"driver","name":"Test","phone":"456","from":"A","to":"B",
+                      "type":"now","price":"25000","seats":2,"seat_layout":["front","rear_left"],"created_at":db.now_ts()})
+        def book(seat_ids, count=1):
+            data={"client_phone":"123","driver_phone":"456","ad_id":"mapped","booking_time":"2030-01-01T10:00","seats":count}
+            if seat_ids is not None:data["seat_ids"]=seat_ids
+            return self.client.post("/api/bookings",json=data)
+        self.assertEqual(book(["rear_right"]).status_code,409)
+        self.assertEqual(book(["front","front"],2).status_code,400)
+        self.assertEqual(book(["front"]).status_code,200)
+        self.assertEqual(book(["front"]).status_code,409)
+        self.assertEqual(db.get_ad("mapped")["seat_layout"],["rear_left"])
+        self.assertEqual(db.update_seats("mapped",4),False)
+        self.assertEqual(book(None).json["booking"]["seat_ids"],["rear_left"])
+        self.assertEqual(db.get_ad("mapped")["seats"],0)
+
+    def test_offer_requires_client_decision_and_ordered_status(self):
+        order=self.submit(1).json["order"]["id"]
+        root="/api/orders/"+order
+        offer=lambda driver,price:self.client.post(root+"/respond",json={"driver_phone":driver,"action":"accept","offer_price":price})
+        decision=lambda phone,accept:self.client.post(root+"/offer",json={"client_phone":phone,"accept":accept})
+        status=lambda phone,value:self.client.post(root+"/status",json={"actor_phone":phone,"status":value})
+        self.assertEqual(offer("456","0").status_code,400)
+        self.assertEqual(offer("123","25000").status_code,409)
+        self.assertEqual(offer("456","25000").json["order"]["status"],"offered")
+        self.assertEqual(offer("789","23000").status_code,409)
+        self.assertEqual(decision("789",True).status_code,409)
+        self.assertEqual(decision("123",False).json["order"]["status"],"pending")
+        self.assertEqual(offer("789","23000").status_code,200)
+        self.assertEqual(decision("123",True).json["order"]["status"],"accepted")
+        self.assertNotEqual(status("789","done").status_code,200)
+        self.assertNotEqual(status("123","on_the_way").status_code,200)
+        self.assertEqual(status("789","on_the_way").status_code,200)
+        self.assertEqual(status("789","done").status_code,200)
+        self.assertNotEqual(self.client.post(root+"/cancel",json={"actor_phone":"123","reason":"test"}).status_code,200)
+
+    def test_admin_endpoints_require_signed_admin_identity(self):
+        import hashlib
+        import hmac
+        import json
+        import time
+        from urllib.parse import urlencode
+
+        def init_data(user_id):
+            pairs={"auth_date":str(int(time.time())),"user":json.dumps({"id":user_id})}
+            check="\n".join(f"{key}={value}" for key,value in sorted(pairs.items()))
+            key=hmac.new(b"WebAppData",b"test-token",hashlib.sha256).digest()
+            pairs["hash"]=hmac.new(key,check.encode(),hashlib.sha256).hexdigest()
+            return urlencode(pairs)
+
+        with patch.dict("os.environ",{"TELEGRAM_BOT_TOKEN":"test-token","ADMIN_TELEGRAM_IDS":"10"}):
+            self.assertEqual(self.client.get("/api/admin/analytics").status_code,401)
+            self.assertEqual(self.client.get("/api/support/tickets").status_code,401)
+            self.assertEqual(self.client.get("/api/admin/analytics",headers={"X-Telegram-Init-Data":init_data(11)}).status_code,403)
+            self.assertEqual(self.client.get("/api/admin/analytics",headers={"X-Telegram-Init-Data":init_data(10)}).status_code,200)

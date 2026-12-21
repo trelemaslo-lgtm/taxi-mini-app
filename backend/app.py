@@ -44,7 +44,7 @@ def verify_telegram_init_data(init_data: str, bot_token: str, max_age_seconds: i
         return False, "invalid_auth_date", None
 
     now = int(time.time())
-    if now - auth_date > max_age_seconds:
+    if auth_date > now + 60 or now - auth_date > max_age_seconds:
         return False, "stale_auth_data", None
 
     raw_user = pairs.get("user")
@@ -56,7 +56,34 @@ def verify_telegram_init_data(init_data: str, bot_token: str, max_age_seconds: i
     except Exception:
         return False, "invalid_user_json", None
 
+    if not isinstance(user, dict) or not user.get("id"):
+        return False, "invalid_user", None
     return True, "ok", {"user": user, "auth_date": auth_date}
+
+
+def configured_admin_ids():
+    return {value.strip() for value in os.environ.get("ADMIN_TELEGRAM_IDS", "").split(",") if value.strip()}
+
+
+@app.before_request
+def protect_admin_routes():
+    if request.method == "OPTIONS":
+        return
+    path = request.path
+    privileged = (path.startswith("/api/admin/") or path == "/api/orders/stats"
+                  or (path == "/api/support/tickets" and request.method == "GET" and not request.args.get("user_phone", "").strip())
+                  or (path.startswith("/api/support/tickets/") and path.endswith("/reply")))
+    if not privileged:
+        return
+    token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+    admins = configured_admin_ids()
+    if not token or not admins:
+        return jsonify({"ok": False, "error": "admin_not_configured"}), 503
+    ok, _, parsed = verify_telegram_init_data(request.headers.get("X-Telegram-Init-Data", ""), token)
+    if not ok:
+        return jsonify({"ok": False, "error": "admin_auth_required"}), 401
+    if str(parsed["user"].get("id")) not in admins:
+        return jsonify({"ok": False, "error": "admin_forbidden"}), 403
 
 
 # ---------------- BASIC ----------------
@@ -92,7 +119,7 @@ def api_auth_telegram():
     auth_date = parsed["auth_date"]
     saved = db.upsert_telegram_user(user, auth_date)
 
-    return jsonify({"ok": True, "profile": saved})
+    return jsonify({"ok": True, "profile": saved, "is_admin": str(user.get("id")) in configured_admin_ids()})
 
 
 # ---------------- ADS API ----------------
@@ -106,6 +133,13 @@ def api_ads_list():
     return jsonify(ads)
 
 
+SEAT_IDS = {"front", "rear_left", "rear_middle", "rear_right"}
+
+
+def valid_seat_ids(value):
+    return isinstance(value, list) and all(isinstance(x, str) and x in SEAT_IDS for x in value) and len(set(value)) == len(value)
+
+
 @app.post("/api/ads")
 def api_ads_create():
     try:
@@ -115,6 +149,10 @@ def api_ads_create():
             if not data.get(k):
                 return jsonify({"ok": False, "error": f"missing_{k}"}), 400
 
+        layout = data.get("seat_layout")
+        if layout is not None and (data.get("role") != "driver" or not valid_seat_ids(layout)
+                                   or len(layout) != data.get("seats")):
+            return jsonify({"ok": False, "error": "invalid_seat_layout"}), 400
         ad_id = str(uuid.uuid4())
         ad = {
             "id": ad_id,
@@ -129,6 +167,7 @@ def api_ads_create():
             "type": data.get("type"),
             "price": data.get("price"),
             "seats": int(data.get("seats", 0)),
+            "seat_layout": layout,
             "comment": data.get("comment", ""),
             "lat": data.get("lat", None),
             "lng": data.get("lng", None),
@@ -198,7 +237,7 @@ def api_ads_seats(ad_id):
     if seats > 6: seats = 6
 
     ok = db.update_seats(ad_id, seats)
-    return jsonify({"ok": ok, "seats": seats})
+    return jsonify({"ok": ok, "seats": seats}), 200 if ok else 409
 
 
 @app.delete("/api/ads/<ad_id>")
@@ -232,7 +271,11 @@ def api_orders_create():
     if type(count) is not int or not 1 <= count <= 2**53 - 1:
         return jsonify({"ok": False, "error": "invalid_people_count"}), 400
 
+    desired = str(data.get("desired_price") or "").strip()
+    if desired and (not desired.isdecimal() or not 0 < int(desired) <= 10**9):
+        return jsonify({"ok": False, "error": "invalid_desired_price"}), 400
     order = db.create_order({
+        "desired_price": desired,
         "client_phone": str(data.get("client_phone", "")).strip(),
         "client_name": str(data.get("client_name", "")).strip(),
         "from": str(data.get("from", "")).strip(),
@@ -269,9 +312,24 @@ def api_orders_respond(order_id):
     if action not in {"accept", "reject"}:
         return jsonify({"ok": False, "error": "invalid_action"}), 400
 
+    if action == "accept" and (not offer_price.isdecimal() or not 0 < int(offer_price) <= 10**9):
+        return jsonify({"ok": False, "error": "invalid_offer"}), 400
     order = db.respond_order(order_id, driver_phone=driver_phone, action=action, offer_price=offer_price, reason=reason)
     if not order:
-        return jsonify({"ok": False, "error": "not_found"}), 404
+        return jsonify({"ok": False, "error": "order_conflict"}), 409
+    return jsonify({"ok": True, "order": order})
+
+
+@app.post("/api/orders/<order_id>/offer")
+def api_offer_decision(order_id):
+    data = request.get_json(force=True) or {}
+    phone = str(data.get("client_phone", "")).strip()
+    accept = data.get("accept")
+    if not phone or type(accept) is not bool:
+        return jsonify({"ok": False, "error": "invalid_decision"}), 400
+    order = db.decide_offer(order_id, phone, accept)
+    if not order:
+        return jsonify({"ok": False, "error": "order_conflict"}), 409
     return jsonify({"ok": True, "order": order})
 
 
@@ -537,7 +595,10 @@ def api_booking_create():
         return jsonify({"ok": False, "error": "invalid_seats"}), 400
     if not client_phone or not booking_time or not driver_phone:
         return jsonify({"ok": False, "error": "missing_fields"}), 400
-    row = db.create_booking(ad_id, client_phone, driver_phone, booking_time, seats)
+    selected = data.get("seat_ids")
+    if selected is not None and (not valid_seat_ids(selected) or len(selected) != seats):
+        return jsonify({"ok": False, "error": "invalid_seat_ids"}), 400
+    row = db.create_booking(ad_id, client_phone, driver_phone, booking_time, seats, selected)
     if row is None:
         return jsonify({"ok": False, "error": "booking_unavailable"}), 409
     return jsonify({"ok": True, "booking": row})
