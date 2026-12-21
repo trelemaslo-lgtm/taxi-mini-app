@@ -1045,12 +1045,26 @@ def list_notifications(user_phone: str) -> List[Dict[str, Any]]:
 
 
 # ---------------- Booking / Route Subscription / Moderation ----------------
-def create_booking(ad_id: str, client_phone: str, driver_phone: str, booking_time: str, seats: int) -> Dict[str, Any]:
-    bid = f"book_{now_ts()}_{abs(hash(client_phone+booking_time))%100000}"
-    conn = get_conn(); cur = conn.cursor()
-    cur.execute("INSERT INTO bookings (id, ad_id, client_phone, driver_phone, booking_time, seats, status, created_at) VALUES (?,?,?,?,?,?,?,?)",
-                (bid, ad_id, client_phone, driver_phone, booking_time, int(seats), "pending", now_ts()))
-    conn.commit(); conn.close()
+def create_booking(ad_id: str, client_phone: str, driver_phone: str, booking_time: str, seats: int) -> Optional[Dict[str, Any]]:
+    bid = f"book_{uuid.uuid4().hex}"
+    conn = get_conn()
+    try:
+        # Claim seats and create the booking in a single SQLite transaction.
+        with conn:
+            if ad_id:
+                changed = conn.execute("""
+                    UPDATE ads SET seats = seats - ?
+                    WHERE id = ? AND phone = ? AND role = 'driver' AND seats >= ?
+                    AND NOT EXISTS (SELECT 1 FROM hidden_ads WHERE ad_id = ads.id)
+                """, (seats, ad_id, driver_phone, seats))
+                if changed.rowcount != 1:
+                    return None
+            conn.execute("""
+                INSERT INTO bookings (id, ad_id, client_phone, driver_phone, booking_time, seats, status, created_at)
+                VALUES (?,?,?,?,?,?,?,?)
+            """, (bid, ad_id, client_phone, driver_phone, booking_time, seats, "pending", now_ts()))
+    finally:
+        conn.close()
     return {"id": bid}
 
 

@@ -530,15 +530,16 @@ def api_booking_create():
     client_phone = str(data.get("client_phone", "")).strip()
     driver_phone = str(data.get("driver_phone", "")).strip()
     booking_time = str(data.get("booking_time", "")).strip()
-    seats = int(data.get("seats", 1))
-    if not client_phone or not booking_time:
-      return jsonify({"ok": False, "error": "missing_fields"}), 400
+    seats = data.get("seats", 1)
+    if isinstance(seats, str) and seats.strip().isdecimal():
+        seats = int(seats)
+    if type(seats) is not int or not 1 <= seats <= 2**53 - 1:
+        return jsonify({"ok": False, "error": "invalid_seats"}), 400
+    if not client_phone or not booking_time or not driver_phone:
+        return jsonify({"ok": False, "error": "missing_fields"}), 400
     row = db.create_booking(ad_id, client_phone, driver_phone, booking_time, seats)
-    if ad_id and seats > 0:
-      ad = db.get_ad(ad_id)
-      if ad:
-        new_seats = max(0, int(ad.get("seats", 0)) - int(seats))
-        db.update_seats(ad_id, new_seats)
+    if row is None:
+        return jsonify({"ok": False, "error": "booking_unavailable"}), 409
     return jsonify({"ok": True, "booking": row})
 
 

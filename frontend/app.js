@@ -283,11 +283,35 @@ function initials(name){
   const p = String(name||"").trim().split(/\s+/).filter(Boolean);
   return ((p[0]?.[0]||"") + (p[1]?.[0]||"")).toUpperCase() || "?";
 }
-window.scrollToSection = async (id, loader)=>{
-  try{ if(typeof loader === "function") await loader(); }catch(e){}
-  qs(id)?.scrollIntoView({ behavior:"smooth", block:"start" });
-  playSfx("tap");
+const activityLoaders = {
+  ordersList: () => loadOrders(), bookingsList: () => loadBookingsPro(),
+  driverCalendarList: () => loadDriverCalendar(), topDrivers: () => loadTopDrivers(),
+  newsList: () => loadNews(), favoritesList: () => loadFavorites(),
+  notificationsList: () => loadNotifications(), ticketsList: () => loadSupportTickets()
 };
+
+async function showActivity(id, scroll = false){
+  const select = qs("activitySelect");
+  const driver = getProfile()?.role === "driver";
+  select.querySelector('[value="driverCalendarList"]').hidden = !driver;
+  if(!driver && id === "driverCalendarList") id = "ordersList";
+  select.value = id;
+  for(const key of Object.keys(activityLoaders)) qs(key).hidden = key !== id;
+  if(scroll) qs("activity").scrollIntoView({behavior:"smooth", block:"start"});
+  const list = qs(id);
+  if(!list.children.length) list.innerHTML = '<div class="skeleton"></div>';
+  await activityLoaders[id]();
+  if(!list.children.length) list.innerHTML = emptyState("notificationsList" === id ? "bell" : "route", "Bu bo‘lim hozircha bo‘sh");
+}
+
+function activityError(el){
+  el.innerHTML = emptyState("alert", "Ma’lumotlarni yuklab bo‘lmadi");
+  const retry = document.createElement("button");
+  retry.className = "btn full";
+  retry.textContent = "Qayta urinish";
+  retry.onclick = () => showActivity(el.id);
+  el.append(retry);
+}
 
 // Telegram header/background follow our theme so the mini app looks native
 const THEME_COLORS = { dark: "#0b0d12", light: "#f3f4f7" };
@@ -433,15 +457,7 @@ window.nav = async (where)=>{
   if(where==="home"){
     setActiveNav("home");
     showScreen("screen-home");
-    await loadAds();
-    await loadOrders();
-    await loadTopDrivers();
-    await loadNews();
-    await loadFavorites();
-    await loadNotifications();
-    await loadSupportTickets();
-    await loadBookingsPro();
-    await loadDriverCalendar();
+    await Promise.all([loadAds(), showActivity(qs("activitySelect").value)]);
   }
   if(where==="profile"){
     setActiveNav("profile");
@@ -459,8 +475,48 @@ window.nav = async (where)=>{
   }
 };
 
-window.openSheet = (id)=> { playSfx("swipe"); qs(id)?.classList.add("open"); updateTelegramBackButton(); updateTelegramMainButton(); };
-window.closeSheet = (id)=> { playSfx("swipe"); qs(id)?.classList.remove("open"); updateTelegramBackButton(); updateTelegramMainButton(); };
+let sheetOpener;
+window.openSheet = id => {
+  const sheet = qs(id);
+  if(!sheet) return;
+  if(sheet.querySelector("#sendBooking:disabled,#sendOrder:disabled,#sendAd:disabled")){
+    toast("Avvalgi so‘rov yuborilmoqda");
+    return;
+  }
+  const previous = document.querySelector(".sheet-wrap.open");
+  if(!previous) sheetOpener = document.activeElement;
+  previous?.classList.remove("open");
+  if(id === "editProfileSheet"){
+    const p = getProfile();
+    if(!p) return;
+    for(const [field,key] of Object.entries({name:"name",phone:"phone","car-brand":"carBrand","car-number":"carNumber"})){
+      qs("ep-"+field).value = p[key] || "";
+    }
+  }
+  playSfx("swipe");
+  if(id === "bookingSheet") configureBooking();
+  sheet.classList.add("open");
+  qs("app").inert = true;
+  document.body.classList.add("modal-open");
+  sheet.querySelector(".sheet-body").scrollTop = 0;
+  sheet.querySelector(".sheet-head button")?.focus({preventScroll:true});
+  updateTelegramBackButton();
+  updateTelegramMainButton();
+};
+window.closeSheet = id => {
+  if(!qs(id)?.classList.contains("open")) return;
+
+  qs(id).classList.remove("open");
+  qs("app").inert = false;
+  document.body.classList.remove("modal-open");
+  sheetOpener?.focus({preventScroll:true});
+  updateTelegramBackButton();
+  updateTelegramMainButton();
+};
+document.addEventListener("keydown", event => {
+  const sheet = document.querySelector(".sheet-wrap.open");
+  if(sheet && event.key === "Escape") closeSheet(sheet.id);
+});
 window.sheetOutside = (e,id)=> { if(e.target.id===id) closeSheet(id); };
 
 // =================== THEME ===================
@@ -783,6 +839,7 @@ window.saveProfileEdit = async ()=>{
     photo = await fileToBase64(f);
   }
 
+  if(!qs("ep-name").value.trim() || !qs("ep-phone").value.trim()) return toast("Ism va telefonni kiriting", true);
   const np = {
     ...p,
     name: qs("ep-name")?.value.trim(),
@@ -824,17 +881,24 @@ function distanceKm(lat1, lon1, lat2, lon2){
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
 }
 
-window.updateLocationNow = async ()=>{
+let geoRequest = 0;
+window.updateLocationNow = ()=>{
+  const request = ++geoRequest;
+  const toggle = qs("geoToggle");
   const geoStatus = qs("geoStatus");
   if(geoStatus) geoStatus.textContent = "Aniqlanmoqda…";
 
   if(!navigator.geolocation){
+    toggle.checked = !!getGeo();
     if(geoStatus) geoStatus.textContent = "Qurilma geolokatsiyani qo‘llamaydi";
     return;
   }
 
   navigator.geolocation.getCurrentPosition(
     (pos)=>{
+      if(request !== geoRequest) return;
+      SORT_MODE = "distance";
+      updateSortLine();
       saveGeo(pos.coords.latitude, pos.coords.longitude);
       const gt = qs("geoToggle");
       if(gt) gt.checked = true;
@@ -846,6 +910,8 @@ window.updateLocationNow = async ()=>{
       }
     },
     (err)=>{
+      if(request !== geoRequest) return;
+      toggle.checked = !!getGeo();
       if(geoStatus) geoStatus.textContent = err && err.code === 1
         ? "Ruxsat berilmadi. Telegram sozlamalarida joylashuvga ruxsat bering."
         : "Joylashuvni aniqlab bo‘lmadi";
@@ -897,11 +963,13 @@ function initToggles(){
     geoToggle.checked = !!getGeo();
     geoToggle.onchange = async ()=>{
       if(geoToggle.checked){
-        await updateLocationNow();
-        SORT_MODE = "distance";
+        return updateLocationNow();
       }else{
+        geoRequest++;
+        qs("geoStatus").textContent = "Geolokatsiya o‘chiq";
         localStorage.removeItem("geo");
         SORT_MODE = "time";
+        updateSortLine();
         updateGeoLine();
       }
       await loadAds();
@@ -916,6 +984,8 @@ function initToggles(){
 window.switchFeed = async (mode)=>{
   if(FEED_MODE === mode) return;
   FEED_MODE = mode;
+  qs("tabDrivers").setAttribute("aria-selected", String(mode==="drivers"));
+  qs("tabClients").setAttribute("aria-selected", String(mode==="clients"));
   qs("tabDrivers")?.classList.toggle("active", mode==="drivers");
   qs("tabClients")?.classList.toggle("active", mode==="clients");
   triggerHaptic("light");
@@ -955,10 +1025,14 @@ window.applyFilter = ()=>{
   playSfx("tap");
   const p = qs("f-price")?.value.trim();
   const s = qs("f-seats")?.value.trim();
-  FILTER.priceMax = p ? parseInt(p,10) : null;
-  FILTER.seatsMin = s ? parseInt(s,10) : null;
+  if([p,s].some(v => v && (!/^\d+$/.test(v) || !Number.isSafeInteger(Number(v)) || Number(v)<1))){
+    return toast("Musbat butun son kiriting", true);
+  }
+  FILTER.priceMax = p ? Number(p) : null;
+  FILTER.seatsMin = s ? Number(s) : null;
   closeSheet("filterSheet");
-  loadAds();
+  document.querySelector(".search-filter").classList.toggle("filtered", !!(FILTER.priceMax || FILTER.seatsMin));
+  loadAds(false);
 };
 
 window.resetFilter = ()=>{
@@ -967,7 +1041,8 @@ window.resetFilter = ()=>{
   qs("f-price").value = "";
   qs("f-seats").value = "";
   closeSheet("filterSheet");
-  loadAds();
+  document.querySelector(".search-filter").classList.toggle("filtered", !!(FILTER.priceMax || FILTER.seatsMin));
+  loadAds(false);
 };
 
 // =================== ADS LOAD ===================
@@ -1090,7 +1165,7 @@ function renderCard(ad, geo){
   }
 
   const sub = isDriver
-    ? [ad.carBrand, ad.carNumber ? `<span class="plate">${escapeHtml(ad.carNumber)}</span>` : ""].filter(Boolean).map((x,i)=> i===0 ? escapeHtml(x) : x).join(" ")
+    ? [escapeHtml(ad.carBrand || ""), ad.carNumber ? `<span class="plate">${escapeHtml(ad.carNumber)}</span>` : ""].filter(Boolean).join(" ")
     : "Yo‘lovchi";
   const price = moneyPretty(ad.price ?? "");
   const id = escapeJs(ad.id), phone = escapeJs(ad.phone);
@@ -1133,13 +1208,18 @@ function renderCard(ad, geo){
 
     <div class="card-tools">
       <button class="tool" aria-label="Saqlash" onclick="event.stopPropagation(); toggleFavorite('${phone}')">${ICON("bookmark")}</button>
-      <button class="tool" aria-label="Bron" onclick="event.stopPropagation(); prefillBooking('${phone}')">${ICON("calendar")}</button>
+      <button class="tool" aria-label="Bron" data-book>${ICON("calendar")}</button>
       <button class="tool" aria-label="Yo‘nalish" onclick="event.stopPropagation(); openMapDirections(${hasGeo ? lat : "null"}, ${hasGeo ? lng : "null"}, '${escapeJs(ad.from||"")}', '${escapeJs(ad.to||"")}')">${ICON("nav")}</button>
       <button class="tool" aria-label="Ulashish" onclick="event.stopPropagation(); quickShareAd('${id}','${escapeJs(ad.from||"")}','${escapeJs(ad.to||"")}')">${ICON("share")}</button>
       <button class="tool" aria-label="Shikoyat" onclick="event.stopPropagation(); reportAd('${id}')">${ICON("flag")}</button>
     </div>
   `;
 
+  card.querySelector("[data-book]").onclick = event => {
+    event.stopPropagation();
+    prefillBooking(ad);
+  };
+  if(!isDriver) card.querySelectorAll(".action.more, [data-book], [aria-label=Saqlash]").forEach(el => el.remove());
   card.onclick = ()=> openAdDetail(ad);
   return card;
 }
@@ -1147,7 +1227,20 @@ function renderCard(ad, geo){
 // =================== AD DETAIL ===================
 function openAdDetail(ad){
   triggerHaptic("light");
-  toast(`${ad.from} → ${ad.to} · ${moneyPretty(ad.price)} so‘m`);
+  const body = qs("detailBody");
+  const card = renderCard(ad, getGeo());
+  card.onclick = null;
+  card.classList.remove("clickable");
+  card.querySelector(".card-tools").remove();
+  card.querySelector(".action.msg").addEventListener("click", () => closeSheet("detailSheet"));
+  body.replaceChildren(card);
+  const driver = ad.role === "driver";
+  const action = document.createElement("button");
+  action.className = "btn primary full lg";
+  action.innerHTML = driver ? ICON("calendar") + " Haydovchini bron qilish" : ICON("route") + " Shu yo‘nalishda e’lon berish";
+  action.onclick = () => driver ? prefillBooking(ad) : fillRoute(ad, "ad");
+  body.append(action);
+  openSheet("detailSheet");
 }
 
 // =================== LIKE -> BACKEND ===================
@@ -1372,7 +1465,7 @@ window.publishAd = async ()=>{
   const from = qs("ad-from")?.value.trim();
   const to = qs("ad-to")?.value.trim();
   const type = qs("ad-type")?.value;
-  const price = qs("ad-price")?.value.trim();
+  const price = qs("ad-price")?.value.replace(/\s/g, "");
   const seats = qs("ad-seats")?.value.trim();
   const comment = qs("ad-comment")?.value.trim();
 
@@ -1381,9 +1474,12 @@ window.publishAd = async ()=>{
     return;
   }
 
-  let seatsNum = parseInt(seats || "0", 10);
-  if(Number.isNaN(seatsNum) || seatsNum < 0) seatsNum = 0;
-  if(seatsNum > 4) seatsNum = 4;
+  if(!/^\d+$/.test(price) || Number(price)<1 || !Number.isSafeInteger(Number(price))) return toast("Narxni raqam bilan kiriting", true);
+  const seatsNum = Number(seats);
+  if(!Number.isInteger(seatsNum) || seatsNum < 0 || seatsNum > 4) return toast("Joy soni 0 dan 4 gacha bo‘lishi kerak", true);
+  const submit = qs("sendAd");
+  if(submit.disabled) return;
+  submit.disabled = true;
 
   const geoEnabled = qs("geoToggle")?.checked;
   const geo = geoEnabled ? getGeo() : null;
@@ -1421,11 +1517,11 @@ window.publishAd = async ()=>{
     qs("ad-price").value="";
     qs("ad-seats").value="";
     qs("ad-comment").value="";
-    await loadAds();
-    await renderMyAds();
+    loadAds();
+    renderMyAds();
   }catch(e){
-    toast("❌ E’lon berishda xatolik", true);
-  }
+    toast("E’lon berishda xatolik", true);
+  }finally{ submit.disabled = false; }
 };
 
 // =================== MY ADS ===================
@@ -1488,6 +1584,8 @@ async function renderProfileView(){
   qs("pv-phone").textContent = p.phone || "—";
 
   const isDriver = p.role === "driver";
+  qs("carGallery").closest(".panel").hidden = !isDriver;
+  qs("pv-car").hidden = !isDriver;
   qs("pv-car").innerHTML = isDriver
     ? `${escapeHtml(p.carBrand || "")} ${p.carNumber ? `<span class="plate">${escapeHtml(p.carNumber)}</span>` : ""}`
     : "Yo‘lovchi";
@@ -1506,12 +1604,6 @@ async function renderProfileView(){
     qs("pv-points").textContent = "0";
     qs("pv-rating").textContent = "0.0";
   }
-
-  // fill edit
-  qs("ep-name").value = p.name || "";
-  qs("ep-phone").value = p.phone || "";
-  qs("ep-car-brand").value = p.carBrand || "";
-  qs("ep-car-number").value = p.carNumber || "";
 
   await renderMyAds();
 }
@@ -1586,6 +1678,7 @@ window.loadTopDrivers = async ()=>{
   if(!el) return;
   try{
     const r = await fetch(API + "/api/drivers/top?limit=8");
+    if(!r.ok) throw new Error("activity_unavailable");
     const j = await r.json();
     const list = j.drivers || [];
     if(!list.length){ el.innerHTML = ""; return; }
@@ -1597,7 +1690,7 @@ window.loadTopDrivers = async ()=>{
       <div class="muted small">Daraja ${escapeHtml(String(d.level))} · Ishonch ${escapeHtml(String(Number(d.trust_score).toFixed(0)))}% · ${d.verified ? "Tasdiqlangan" : "Tasdiqlanmagan"}</div>`;
       el.appendChild(div);
     });
-  }catch(e){ el.innerHTML = ""; }
+  }catch(e){ activityError(el); }
 };
 
 window.loadNews = async ()=>{
@@ -1605,6 +1698,7 @@ window.loadNews = async ()=>{
   if(!el) return;
   try{
     const r = await fetch(API + "/api/news");
+    if(!r.ok) throw new Error("activity_unavailable");
     const j = await r.json();
     const list = j.news || [];
     if(!list.length){ el.innerHTML = ""; return; }
@@ -1615,7 +1709,7 @@ window.loadNews = async ()=>{
       div.innerHTML = `<div style="font-weight:900;">${escapeHtml(n.title)}</div><div class="muted small">${escapeHtml(n.body)}</div>`;
       el.appendChild(div);
     });
-  }catch(e){ el.innerHTML = ""; }
+  }catch(e){ activityError(el); }
 };
 
 window.toggleFavorite = async (driverPhone)=>{
@@ -1628,7 +1722,7 @@ window.toggleFavorite = async (driverPhone)=>{
     });
     const j = await r.json();
     if(!r.ok || !j.ok) throw new Error();
-    toast(j.favorite ? "Saved" : "Unsaved");
+    toast(j.favorite ? "Saqlandi" : "Saqlanganlardan olib tashlandi");
     await loadFavorites();
   }catch(e){ toast("Favorite error", true); }
 };
@@ -1640,6 +1734,7 @@ window.loadFavorites = async ()=>{
   if(!p){ el.innerHTML=""; return; }
   try{
     const r = await fetch(API + `/api/favorites?user_phone=${encodeURIComponent(p.phone)}`);
+    if(!r.ok) throw new Error("activity_unavailable");
     const j = await r.json();
     const list = j.favorites || [];
     if(!list.length){ el.innerHTML = ""; return; }
@@ -1650,7 +1745,7 @@ window.loadFavorites = async ()=>{
       div.innerHTML = `<div>${escapeHtml(f.driver_phone)}</div>`;
       el.appendChild(div);
     });
-  }catch(e){ el.innerHTML=""; }
+  }catch(e){ activityError(el); }
 };
 
 window.reportAd = async (adId)=>{
@@ -1676,6 +1771,7 @@ window.loadNotifications = async ()=>{
   if(!p){ el.innerHTML=""; return; }
   try{
     const r = await fetch(API + `/api/notifications?user_phone=${encodeURIComponent(p.phone)}`);
+    if(!r.ok) throw new Error("activity_unavailable");
     const j = await r.json();
     const list = j.notifications || [];
     if(!list.length){ el.innerHTML = ""; return; }
@@ -1686,7 +1782,7 @@ window.loadNotifications = async ()=>{
       div.innerHTML = `<div style="font-weight:900;">${escapeHtml(n.title)}</div><div class="muted small">${escapeHtml(n.body)}</div>`;
       el.appendChild(div);
     });
-  }catch(e){ el.innerHTML=""; }
+  }catch(e){ activityError(el); }
 };
 
 
@@ -1703,31 +1799,60 @@ window.quickShareAd = async (adId, fromPlace, toPlace)=>{
   }catch(e){}
 };
 
-window.prefillBooking = (driverPhone)=>{
-  const el = qs("book-driver-phone");
-  if(el) el.value = driverPhone || "";
+function configureBooking(ad = null){
+  const phone = qs("book-driver-phone");
+  const route = qs("bookRoute");
+  route.hidden = !ad;
+  route.textContent = ad ? ad.from + " → " + ad.to + " · " + ad.seats + " joy" : "";
+  phone.readOnly = !!ad;
+  phone.value = ad?.phone || "";
+  phone.dataset.adId = ad?.id || "";
+  qs("book-seats").max = ad ? String(ad.seats) : "";
+  qs("book-seats").value = "1";
+  qs("book-time").value = "";
+}
+
+function prefillBooking(ad){
+  if(qs("sendBooking").disabled) return toast("Bron so‘rovi yuborilmoqda");
+  if(Number(ad.seats) < 1) return toast("Bo‘sh joy qolmagan", true);
   openSheet("bookingSheet");
-};
+  configureBooking(ad);
+}
 
 window.createBookingPro = async ()=>{
   const p = getProfile();
   if(!p) return toast("Profil kerak", true);
   const driver_phone = qs("book-driver-phone")?.value.trim();
   const booking_time = qs("book-time")?.value.trim();
-  const seats = parseInt(qs("book-seats")?.value || "1", 10);
-  if(!driver_phone || !booking_time) return toast("Driver + vaqt kerak", true);
+  const seats = Number(qs("book-seats").value);
+  if(!driver_phone || !booking_time) return toast("Haydovchi telefoni va vaqtni kiriting", true);
+  if(!Number.isSafeInteger(seats) || seats < 1) return toast("Joy sonini tekshiring", true);
+  const ad_id = qs("book-driver-phone").dataset.adId;
+  if(ad_id && seats > Number(qs("book-seats").max)) return toast("Yetarli joy yo‘q", true);
+  if(!futureTime(booking_time)) return;
+  const submit = qs("sendBooking");
+  if(submit.disabled) return;
+  submit.disabled = true;
   try{
     const r = await fetch(API + "/api/bookings", {
       method:"POST", headers:{"Content-Type":"application/json"},
-      body: JSON.stringify({ client_phone:p.phone, driver_phone, booking_time, seats })
+      body: JSON.stringify({ ad_id, client_phone:p.phone, driver_phone, booking_time, seats })
     });
     const j = await r.json();
+    if(r.status === 409){
+      loadAds();
+      return toast("Bo‘sh joylar o‘zgardi. E’lonni qayta oching", true);
+    }
     if(!r.ok || !j.ok) throw new Error();
-    toast("Bron yaratildi");
+    toast("Bron so‘rovi yuborildi");
+    if(ad_id) loadAds();
     closeSheet("bookingSheet");
-    await loadBookingsPro();
-    await loadDriverCalendar();
-  }catch(e){ toast("Bron error", true); }
+    qs("book-time").value = "";
+    qs("book-seats").value = "1";
+    qs("book-driver-phone").value = "";
+    showActivity("bookingsList", true);
+  }catch(e){ toast("Bronni tasdiqlab bo‘lmadi", true); }
+  finally{ submit.disabled = false; }
 };
 
 window.loadBookingsPro = async ()=>{
@@ -1737,6 +1862,7 @@ window.loadBookingsPro = async ()=>{
   if(!p){ el.innerHTML=""; return; }
   try{
     const r = await fetch(API + `/api/bookings?client_phone=${encodeURIComponent(p.phone)}`);
+    if(!r.ok) throw new Error("activity_unavailable");
     const j = await r.json();
     const list = j.bookings || [];
     if(!list.length){ el.innerHTML=""; return; }
@@ -1746,7 +1872,7 @@ window.loadBookingsPro = async ()=>{
       d.innerHTML = `<div style="font-weight:900;">${escapeHtml(b.booking_time)}</div><div class="muted small">Haydovchi: ${escapeHtml(b.driver_phone||'—')} · ${escapeHtml(String(b.seats))} joy</div>`;
       el.appendChild(d);
     });
-  }catch(e){ el.innerHTML=""; }
+  }catch(e){ activityError(el); }
 };
 
 window.loadDriverCalendar = async ()=>{
@@ -1756,6 +1882,7 @@ window.loadDriverCalendar = async ()=>{
   if(!p || p.role!=="driver"){ el.innerHTML=""; return; }
   try{
     const r = await fetch(API + `/api/drivers/${encodeURIComponent(p.phone)}/calendar`);
+    if(!r.ok) throw new Error("activity_unavailable");
     const j = await r.json();
     const list = j.calendar || [];
     if(!list.length){ el.innerHTML = ""; return; }
@@ -1765,7 +1892,7 @@ window.loadDriverCalendar = async ()=>{
       d.innerHTML = `<div>${escapeHtml(c.booking_time)}</div><div class="muted small">${escapeHtml(String(c.seats))} joy · ${escapeHtml(c.status)}</div>`;
       el.appendChild(d);
     });
-  }catch(e){ el.innerHTML=""; }
+  }catch(e){ activityError(el); }
 };
 
 window.loadBookingRemindersPreview = async ()=>{
@@ -1815,6 +1942,7 @@ window.loadSupportTickets = async ()=>{
   if(!p){ el.innerHTML=""; return; }
   try{
     const r = await fetch(API + `/api/support/tickets?user_phone=${encodeURIComponent(p.phone)}`);
+    if(!r.ok) throw new Error("activity_unavailable");
     const j = await r.json();
     const list = j.tickets || [];
     if(!list.length){ el.innerHTML=""; return; }
@@ -1824,7 +1952,7 @@ window.loadSupportTickets = async ()=>{
       d.innerHTML = `<div style="font-weight:900;">${escapeHtml(t.subject)}</div><div class="muted small">${escapeHtml(t.message)}</div><div class="muted small">Holat: ${escapeHtml(t.status)}${t.admin_reply ? " · Javob: " + escapeHtml(t.admin_reply) : ""}</div>`;
       el.appendChild(d);
     });
-  }catch(e){ el.innerHTML=""; }
+  }catch(e){ activityError(el); }
 };
 
 window.loadSupportTicketsAdmin = async ()=>{
@@ -1884,6 +2012,7 @@ window.createOrder = async ()=>{
   if(!from || !to || !ride_time){
     return toast("Yo‘nalish va vaqtni kiriting", true);
   }
+  if(!futureTime(ride_time)) return;
   if(!Number.isSafeInteger(people_count) || people_count < 1){
     return toast("Yo‘lovchilar sonini musbat butun son bilan kiriting", true);
   }
@@ -1908,7 +2037,7 @@ window.createOrder = async ()=>{
     closeSheet("createOrderSheet");
     ["ord-from","ord-to","ord-time","ord-note"].forEach(id=>{ if(qs(id)) qs(id).value=""; });
     qs("ord-people").value = "1";
-    loadOrders();
+    showActivity("ordersList", true);
   }catch(e){
     toast("Buyurtma tasdiqlanmadi. Safarlarim bo‘limini tekshiring.", true);
   }finally{
@@ -1928,7 +2057,8 @@ window.loadOrders = async ()=>{
   try{
     const res = await fetch(API + `/api/orders?role=${encodeURIComponent(role)}&phone=${encodeURIComponent(p.phone||"")}`);
     const data = await res.json();
-    const orders = Array.isArray(data) ? data : [];
+    if(!res.ok || !Array.isArray(data)) throw new Error("orders_unavailable");
+    const orders = data;
 
     if(!orders.length){
       listEl.innerHTML = listTitle("route", "Buyurtmalar") + emptyState("box", "Hozircha buyurtma yo‘q");
@@ -1989,10 +2119,17 @@ window.loadOrders = async ()=>{
         ${o.cancel_reason ? `<div class="card-note">Sabab: ${escapeHtml(o.cancel_reason)}</div>` : ""}
         ${actions ? `<div class="order-actions">${actions}</div>` : ""}
       `;
+      if(mineClient && role === "client"){
+        const repeat = document.createElement("button");
+        repeat.className = "btn full repeat-trip";
+        repeat.innerHTML = ICON("refresh") + " Shu yo‘nalishda yana";
+        repeat.onclick = () => fillRoute(o);
+        card.appendChild(repeat);
+      }
       listEl.appendChild(card);
     });
   }catch(e){
-    listEl.innerHTML = listTitle("route", "Buyurtmalar") + emptyState("alert", "Buyurtmalarni yuklab bo‘lmadi");
+    activityError(listEl);
   }
 };
 
@@ -2309,9 +2446,7 @@ document.addEventListener("DOMContentLoaded", async ()=>{
       Telegram.WebApp.BackButton.onClick(()=>{
         const opened = document.querySelector('.sheet-wrap.open');
         if(opened){
-          opened.classList.remove('open');
-          updateTelegramBackButton();
-          updateTelegramMainButton();
+          closeSheet(opened.id);
           return;
         }
         if(document.querySelector('#screen-map.active')) return nav('home');
@@ -2339,6 +2474,7 @@ document.addEventListener("DOMContentLoaded", async ()=>{
   animateLoadingSequence();
   setTimeout(()=> qs("loading")?.classList.remove("active"), 820);
 
+  initRideTools();
   initToggles();
   checkAdmin();
   updateHeroName();
@@ -2355,17 +2491,74 @@ document.addEventListener("DOMContentLoaded", async ()=>{
     updateProfileUIRole();
   }else{
     showScreen("screen-home");
-    await loadAds();
-    await loadOrders();
-    await loadTopDrivers();
-    await loadNews();
-    await loadFavorites();
-    await loadNotifications();
-    await loadSupportTickets();
-    await loadBookingsPro();
-    await loadDriverCalendar();
+    await Promise.all([loadAds(), showActivity(qs("activitySelect").value)]);
     await loadBookingRemindersPreview();
     await renderProfileView();
     renderCarGallery();
   }
 });
+
+// Ride controls use local device time, matching datetime-local and the API.
+function futureTime(value){
+  if(new Date(value).getTime() > Date.now()) return true;
+  toast("Kelajakdagi vaqtni tanlang", true);
+  return false;
+}
+
+function fillRoute(trip, prefix = "ord"){
+  if(qs(prefix === "ad" ? "sendAd" : "sendOrder").disabled) return toast("Avvalgi so‘rov yuborilmoqda");
+  qs(prefix+"-from").value = trip.from || "";
+  qs(prefix+"-to").value = trip.to || "";
+  if(prefix === "ord"){
+    qs("ord-people").value = trip.people_count || 1;
+    qs("ord-note").value = "";
+    qs("ord-time").value = "";
+  }
+  openSheet(prefix === "ad" ? "createAdSheet" : "createOrderSheet");
+}
+
+function initRideTools(){
+  const glass = qs("glassToggle");
+  const preference = localStorage.getItem("liquidGlass");
+  glass.checked = preference === null ? !matchMedia("(prefers-reduced-transparency: reduce)").matches : preference === "1";
+  const applyGlass = () => document.documentElement.dataset.glass = glass.checked ? "on" : "off";
+  applyGlass();
+  glass.onchange = () => {
+    applyGlass();
+    localStorage.setItem("liquidGlass", glass.checked ? "1" : "0");
+  };
+  qs("activitySelect").onchange = event => showActivity(event.target.value);
+  document.querySelectorAll(".sheet-wrap").forEach(sheet => {
+    sheet.setAttribute("role", "dialog");
+    sheet.setAttribute("aria-modal", "true");
+    sheet.setAttribute("aria-label", sheet.querySelector(".sheet-head-title").textContent);
+  });
+  for(const prefix of ["ord","ad"]){
+    const from = qs(prefix+"-from"), to = qs(prefix+"-to");
+    const swap = document.createElement("button");
+    swap.className = "swap-route";
+    swap.setAttribute("aria-label","Manzillarni almashtirish");
+    swap.innerHTML = ICON("sort");
+    swap.onclick = () => {
+      [from.value,to.value] = [to.value,from.value];
+      triggerHaptic("light");
+    };
+    from.closest(".route-input").append(swap);
+  }
+  for(const prefix of ["ord","book"]){
+    const time = qs(prefix+"-time");
+    const choices = document.createElement("div");
+    choices.className = "time-options";
+    for(const minutes of [15,30,60]){
+      const button = document.createElement("button");
+      button.textContent = minutes === 60 ? "+1 soat" : "+"+minutes+" daq";
+      button.onclick = () => {
+        const date = new Date(Date.now()+minutes*60000);
+        time.value = new Date(date.getTime()-date.getTimezoneOffset()*60000).toISOString().slice(0,16);
+        triggerHaptic("light");
+      };
+      choices.append(button);
+    }
+    time.closest(".row2").after(choices);
+  }
+}

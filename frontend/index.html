@@ -244,10 +244,10 @@
         </div>
 
         <div class="segmented" role="tablist">
-          <button id="tabDrivers" class="tab active" onclick="switchFeed('drivers')" role="tab">
+          <button aria-selected="true" id="tabDrivers" class="tab active" onclick="switchFeed('drivers')" role="tab">
             <svg class="i"><use href="#i-car"/></svg> Haydovchilar
           </button>
-          <button id="tabClients" class="tab" onclick="switchFeed('clients')" role="tab">
+          <button aria-selected="false" id="tabClients" class="tab" onclick="switchFeed('clients')" role="tab">
             <svg class="i"><use href="#i-users"/></svg> Yo‘lovchilar
           </button>
         </div>
@@ -255,11 +255,11 @@
         <div class="quick-scroll">
           <button class="quick" onclick="openSheet('createOrderSheet')"><span class="q-ico accent"><svg class="i"><use href="#i-box"/></svg></span>Buyurtma</button>
           <button class="quick" onclick="openSheet('bookingSheet')"><span class="q-ico blue"><svg class="i"><use href="#i-calendar"/></svg></span>Bron</button>
-          <button class="quick" onclick="scrollToSection('ordersList', loadOrders)"><span class="q-ico green"><svg class="i"><use href="#i-route"/></svg></span>Safarlarim</button>
-          <button class="quick" onclick="scrollToSection('topDrivers', loadTopDrivers)"><span class="q-ico amber"><svg class="i"><use href="#i-trophy"/></svg></span>Top</button>
-          <button class="quick" onclick="scrollToSection('newsList', loadNews)"><span class="q-ico violet"><svg class="i"><use href="#i-news"/></svg></span>Yangilik</button>
-          <button class="quick" onclick="scrollToSection('favoritesList', loadFavorites)"><span class="q-ico pink"><svg class="i"><use href="#i-bookmark"/></svg></span>Saqlangan</button>
-          <button class="quick" onclick="scrollToSection('notificationsList', loadNotifications)"><span class="q-ico teal"><svg class="i"><use href="#i-bell"/></svg></span>Xabarlar</button>
+          <button class="quick" onclick="showActivity('ordersList',true)"><span class="q-ico green"><svg class="i"><use href="#i-route"/></svg></span>Safarlarim</button>
+          <button class="quick" onclick="showActivity('topDrivers',true)"><span class="q-ico amber"><svg class="i"><use href="#i-trophy"/></svg></span>Top</button>
+          <button class="quick" onclick="showActivity('newsList',true)"><span class="q-ico violet"><svg class="i"><use href="#i-news"/></svg></span>Yangilik</button>
+          <button class="quick" onclick="showActivity('favoritesList',true)"><span class="q-ico pink"><svg class="i"><use href="#i-bookmark"/></svg></span>Saqlangan</button>
+          <button class="quick" onclick="showActivity('notificationsList',true)"><span class="q-ico teal"><svg class="i"><use href="#i-bell"/></svg></span>Xabarlar</button>
           <button class="quick" onclick="openSheet('supportSheet')"><span class="q-ico slate"><svg class="i"><use href="#i-headset"/></svg></span>Yordam</button>
         </div>
 
@@ -277,7 +277,19 @@
           <div class="skeleton"></div>
         </div>
 
-        <div id="activity" class="section-title spaced">Faoliyat</div>
+        <div id="activity" class="activity-head">
+          <h2 class="section-title">Faoliyat</h2>
+          <select id="activitySelect" aria-label="Faoliyat bo‘limi">
+            <option value="ordersList">Safarlarim</option>
+            <option value="bookingsList">Bronlarim</option>
+            <option value="driverCalendarList">Band vaqtlarim</option>
+            <option value="topDrivers">Top haydovchilar</option>
+            <option value="newsList">Yangiliklar</option>
+            <option value="favoritesList">Saqlanganlar</option>
+            <option value="notificationsList">Xabarlar</option>
+            <option value="ticketsList">Murojaatlarim</option>
+          </select>
+        </div>
         <div id="ordersList" class="cards small-cards"></div>
         <div id="bookingsList" class="cards small-cards"></div>
         <div id="driverCalendarList" class="cards small-cards"></div>
@@ -515,6 +527,17 @@
   <!-- ============== SHEETS ============== -->
 
   <!-- CREATE AD -->
+  <div id="detailSheet" class="sheet-wrap" onclick="sheetOutside(event,'detailSheet')">
+    <div class="bottom-sheet">
+      <div class="sheet-grip"></div>
+      <div class="sheet-head">
+        <div class="sheet-head-title">Safar tafsilotlari</div>
+        <button class="icon-btn" onclick="closeSheet('detailSheet')" aria-label="Yopish"><svg class="i"><use href="#i-x"/></svg></button>
+      </div>
+      <div id="detailBody" class="sheet-body form-grid"></div>
+    </div>
+  </div>
+
   <div id="createAdSheet" class="sheet-wrap" onclick="sheetOutside(event,'createAdSheet')">
     <div class="bottom-sheet" onclick="event.stopPropagation()">
       <div class="sheet-grip"></div>
@@ -527,11 +550,11 @@
         <div class="route-input">
           <label class="field">
             <span><i class="dot a"></i>Qayerdan</span>
-            <input id="ad-from" placeholder="Chirchiq" />
+            <input id="ad-from" placeholder="Ingichka" />
           </label>
           <label class="field">
             <span><i class="dot b"></i>Qayerga</span>
-            <input id="ad-to" placeholder="Sergeli" />
+            <input id="ad-to" placeholder="Kattaqo‘rg‘on" />
           </label>
         </div>
 
@@ -560,7 +583,7 @@
           <input id="ad-comment" placeholder="Masalan: yukxona bo‘sh" />
         </label>
 
-        <button class="btn primary lg full" onclick="publishAd()"><svg class="i"><use href="#i-check"/></svg> E’lon berish</button>
+        <button class="btn primary lg full" id="sendAd" onclick="publishAd()"><svg class="i"><use href="#i-check"/></svg> E’lon berish</button>
 
         <p class="hint"><svg class="i inline"><use href="#i-clock"/></svg> E’lon 60 daqiqadan so‘ng avtomatik o‘chadi.</p>
       </div>
@@ -583,6 +606,11 @@
             <span class="row-text">Mavzu</span>
             <span class="row-value">Tungi / Kunduzgi</span>
           </button>
+          <div class="list-row">
+            <span class="row-ico teal"><svg class="i"><use href="#i-spark"/></svg></span>
+            <span class="row-text">Liquid Glass</span>
+            <label class="switch"><input id="glassToggle" aria-label="Liquid Glass" type="checkbox" /><span class="slider"></span></label>
+          </div>
           <div class="list-row">
             <span class="row-ico teal"><svg class="i"><use href="#i-bell"/></svg></span>
             <span class="row-text">Bildirishnomalar</span>
@@ -771,8 +799,8 @@
       </div>
       <div class="sheet-body form-grid">
         <div class="route-input">
-          <label class="field"><span><i class="dot a"></i>Qayerdan</span><input id="ord-from" placeholder="Chirchiq" /></label>
-          <label class="field"><span><i class="dot b"></i>Qayerga</span><input id="ord-to" placeholder="Sergeli" /></label>
+          <label class="field"><span><i class="dot a"></i>Qayerdan</span><input id="ord-from" placeholder="Ingichka" /></label>
+          <label class="field"><span><i class="dot b"></i>Qayerga</span><input id="ord-to" placeholder="Kattaqo‘rg‘on" /></label>
         </div>
         <div class="row2">
           <label class="field"><span>Vaqt</span><input id="ord-time" type="datetime-local" /></label>
@@ -793,12 +821,13 @@
         <button class="icon-btn" onclick="closeSheet('bookingSheet')" aria-label="Yopish"><svg class="i"><use href="#i-x"/></svg></button>
       </div>
       <div class="sheet-body form-grid">
+        <div class="strong" id="bookRoute" hidden></div>
         <label class="field"><span>Haydovchi telefoni</span><input id="book-driver-phone" placeholder="+998..." inputmode="tel" /></label>
         <div class="row2">
           <label class="field"><span>Vaqt</span><input id="book-time" type="datetime-local" /></label>
-          <label class="field"><span>Joy soni</span><input id="book-seats" placeholder="1" inputmode="numeric" /></label>
+          <label class="field"><span>Joy soni</span><input id="book-seats" type="number" min="1" step="1" value="1" inputmode="numeric" /></label>
         </div>
-        <button class="btn primary lg full" onclick="createBookingPro()"><svg class="i"><use href="#i-calendar"/></svg> Bron qilish</button>
+        <button class="btn primary lg full" id="sendBooking" onclick="createBookingPro()"><svg class="i"><use href="#i-calendar"/></svg> Bron qilish</button>
         <p class="hint">Safardan 30 daqiqa oldin eslatma keladi.</p>
       </div>
     </div>
