@@ -15,7 +15,7 @@
 - Liquid Glass surfaces, small-screen layouts, authenticated admin account review and safety queue.
 
 ## Deployment (must be coordinated)
-1. Back up SQLite before startup; migrations are additive. Use a persistent DB volume. Keep the existing exact phone identifiers for legacy data. API/Frontend/WS versions must be deployed together; old clients are intentionally denied.
+1. Back up SQLite before startup; migrations are additive. Set DATABASE_URL on the backend to a Postgres connection string (Supabase: Connect → Session pooler); without it the app uses a local SQLite file, which free hosting erases on every restart. Keep the existing exact phone identifiers for legacy data. API/Frontend/WS versions must be deployed together; old clients are intentionally denied.
 2. Backend secrets: TELEGRAM_BOT_TOKEN, ADMIN_TELEGRAM_IDS (comma-separated verified Telegram IDs). The WS service needs no secret: it asks the backend (BACKEND_URL, optional) to check each chat ticket. Do not commit any secret. Missing config fails closed. Keep TELEGRAM_INITDATA_MAX_AGE consistent with intended session lifetime. Telegram users must reopen the app after signed data expires.
 3. Deploy ws-server/app.py using Uvicorn, one worker (e.g. app:app, with ws max size 16384). Use TLS/HTTPS/WSS and proxy request/body limits. The legacy backend/ws_server.py delegates to this implementation if the full repository is deployed.
 4. Approve accounts after out-of-band phone ownership checks. Admin can use the signed Telegram app before their own phone binding. Existing role/phone profiles are isolated by verified identity. For admins, verification badge is a separate action after checking documents.

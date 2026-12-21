@@ -1,3 +1,4 @@
+import os
 import uuid
 import sqlite3
 import time
@@ -22,7 +23,12 @@ class _Connection(sqlite3.Connection):
             self.close()
 
 
-def get_conn() -> sqlite3.Connection:
+def get_conn():
+    """Supabase/Postgres when DATABASE_URL is set, otherwise a local SQLite file."""
+    url = os.environ.get("DATABASE_URL", "").strip()
+    if url:
+        import postgres
+        return postgres.Connection(url)
     conn = sqlite3.connect(DB_PATH, check_same_thread=False, factory=_Connection)
     conn.row_factory = sqlite3.Row
     return conn
@@ -327,7 +333,7 @@ def init_db() -> None:
 
     # Additive migration: NULL layout preserves count-only legacy ads.
     for table, column in (("ads", "seat_layout"), ("bookings", "seat_ids"), ("ride_orders", "desired_price"), ("reviews", "order_id")):
-        columns = {r["name"] for r in cur.execute(f"PRAGMA table_info({table})")}
+        columns = {c[0] for c in cur.execute(f"SELECT * FROM {table} LIMIT 0").description}
         if column not in columns:
             cur.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
     conn.commit()
@@ -358,6 +364,7 @@ def insert_ad(ad: Dict[str, Any]) -> None:
         cur.execute("UPDATE ads SET seat_layout=? WHERE id=?", (json.dumps(ad["seat_layout"]), ad["id"]))
     conn.commit()
     conn.close()
+    ensure_user_stats(ad["phone"])
 
 
 def list_ads() -> List[Dict[str, Any]]:
@@ -461,8 +468,8 @@ def ensure_user_stats(phone: str) -> None:
     conn = get_conn()
     cur = conn.cursor()
     cur.execute("""
-      INSERT OR IGNORE INTO user_stats (phone, points, likes_count, rating)
-      VALUES (?,0,0,4.0)
+      INSERT INTO user_stats (phone, points, likes_count, rating)
+      VALUES (?,0,0,4.0) ON CONFLICT DO NOTHING
     """, (phone,))
     conn.commit()
     conn.close()
@@ -497,27 +504,32 @@ def add_like(ad_id: str, phone: str) -> bool:
     return True
 
 
+def stats_for(phones) -> Dict[str, Dict[str, Any]]:
+    """Points and ratings of several people in two queries: the database may be on another server."""
+    out = {p: {"phone": p, "points": 0, "likes_count": 0, "rating": None, "ratings_count": 0, "tags": {}} for p in phones}
+    if not out:
+        return out
+    marks, args = ",".join("?" * len(out)), tuple(out)
+    with get_conn() as conn:
+        for r in conn.execute(f"SELECT phone, points, likes_count FROM user_stats WHERE phone IN ({marks})", args):
+            out[r["phone"]].update(points=r["points"], likes_count=r["likes_count"])
+        # reviews.driver_phone holds whoever was rated, driver or passenger
+        reviews = conn.execute(f"SELECT driver_phone, rating, comment, order_id FROM reviews WHERE driver_phone IN ({marks})", args).fetchall()
+    totals = {}
+    for r in reviews:
+        st = out[r["driver_phone"]]
+        st["ratings_count"] += 1
+        totals[r["driver_phone"]] = totals.get(r["driver_phone"], 0) + r["rating"]
+        st["rating"] = round(totals[r["driver_phone"]] / st["ratings_count"], 2)
+        for tag in (r["comment"] or "").split(",") if r["order_id"] else ():
+            if tag:
+                st["tags"][tag] = st["tags"].get(tag, 0) + 1
+    return out
+
+
 def get_user_stats(phone: str) -> Dict[str, Any]:
     ensure_user_stats(phone)
-    conn = get_conn()
-    cur = conn.cursor()
-    row = cur.execute("SELECT * FROM user_stats WHERE phone=?", (phone,)).fetchone()
-    # reviews.driver_phone holds whoever was rated, driver or passenger
-    rev = cur.execute("SELECT AVG(rating) a, COUNT(*) c FROM reviews WHERE driver_phone=?", (phone,)).fetchone()
-    comments = cur.execute("SELECT comment FROM reviews WHERE driver_phone=? AND order_id IS NOT NULL AND comment<>''", (phone,)).fetchall()
-    tags = {}
-    for r in comments:
-        for tag in r["comment"].split(","):
-            tags[tag] = tags.get(tag, 0) + 1
-    conn.close()
-    return {
-        "phone": phone,
-        "points": row["points"],
-        "likes_count": row["likes_count"],
-        "rating": round(rev["a"], 2) if rev["c"] else None,
-        "ratings_count": rev["c"],
-        "tags": tags
-    }
+    return stats_for([phone])[phone]
 
 
 def points_for_ad_owner(phone: str) -> int:
@@ -526,12 +538,13 @@ def points_for_ad_owner(phone: str) -> int:
 
 
 # ---------------- Views ----------------
-def count_views_for_ad(ad_id: str) -> int:
-    conn = get_conn()
-    cur = conn.cursor()
-    row = cur.execute("SELECT COUNT(*) as c FROM views WHERE ad_id=?", (ad_id,)).fetchone()
-    conn.close()
-    return int(row["c"])
+def count_views(ad_ids) -> Dict[str, int]:
+    out = dict.fromkeys(ad_ids, 0)
+    if out:
+        with get_conn() as conn:
+            for r in conn.execute(f"SELECT ad_id, COUNT(*) c FROM views WHERE ad_id IN ({','.join('?' * len(out))}) GROUP BY ad_id", tuple(out)):
+                out[r["ad_id"]] = r["c"]
+    return out
 
 
 def add_view(ad_id: str, viewer_key: str, cooldown_seconds: int = 3600) -> bool:
@@ -667,8 +680,10 @@ def create_promo(code: str, discount_percent: int, max_uses: int = 1) -> Dict[st
     conn = get_conn()
     cur = conn.cursor()
     cur.execute("""
-      INSERT OR REPLACE INTO promo_codes (code, discount_percent, max_uses, used_count, active, created_at)
+      INSERT INTO promo_codes (code, discount_percent, max_uses, used_count, active, created_at)
       VALUES (?,?,?,?,?,?)
+      ON CONFLICT(code) DO UPDATE SET discount_percent=excluded.discount_percent, max_uses=excluded.max_uses,
+        used_count=excluded.used_count, active=excluded.active, created_at=excluded.created_at
     """, (code.upper().strip(), int(discount_percent), int(max_uses), 0, 1, now_ts()))
     conn.commit()
     conn.close()
@@ -950,7 +965,7 @@ def json_dumps(obj: Any) -> str:
 # ---------------- Drivers / Reviews / Trust ----------------
 def ensure_driver_profile(phone: str) -> None:
     conn = get_conn(); cur = conn.cursor()
-    cur.execute("INSERT OR IGNORE INTO driver_profiles (phone, updated_at) VALUES (?,?)", (phone, now_ts()))
+    cur.execute("INSERT INTO driver_profiles (phone, updated_at) VALUES (?,?) ON CONFLICT DO NOTHING", (phone, now_ts()))
     conn.commit(); conn.close()
 
 
@@ -1123,7 +1138,7 @@ def create_booking(ad_id: str, client_phone: str, driver_phone: str, booking_tim
     bid = f"book_{uuid.uuid4().hex}"
     conn = get_conn()
     try:
-        # Claim seats and create the booking in a single SQLite transaction.
+        # Claim seats and create the booking in a single transaction.
         with conn:
             selected = None
             if ad_id:

@@ -12,11 +12,12 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 import db
 import json
-from test_auth_helpers import signed_contact, signed_data
+from test_auth_helpers import empty_database, signed_contact, signed_data
 os.environ["TELEGRAM_BOT_TOKEN"]="test-token"
 
 with tempfile.TemporaryDirectory() as folder:
     db.DB_PATH = str(Path(folder) / "test.db")
+    empty_database()
     from app import app
     client = app.test_client()
     with db.get_conn() as conn:

@@ -1,13 +1,25 @@
 import hashlib
 import hmac
 import json
+import os
 import time
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 import smart
 
 # Tests never write to real Telegram users.
 smart.deliver=lambda chat_ids,text:None
+# Nor do they touch the real database: SQLite, or a throw-away local Postgres.
+os.environ["DATABASE_URL"]=os.environ.get("TEST_DATABASE_URL","")
+
+
+def empty_database():
+    """Tests on Postgres start clean, as they do with a new SQLite file."""
+    url=os.environ["DATABASE_URL"]
+    if url:
+        assert urlsplit(url).hostname in ("127.0.0.1","localhost"),"tests erase the database, so only a local one is allowed"
+        import psycopg
+        with psycopg.connect(url) as conn:conn.execute("DROP SCHEMA public CASCADE; CREATE SCHEMA public")
 
 
 def signed_data(user_id, token="test-token", timestamp=None):
