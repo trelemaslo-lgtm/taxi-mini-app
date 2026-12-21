@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 import db
 import smart
-from test_auth_helpers import headers as auth_headers, signed_contact
+from test_auth_helpers import empty_database, headers as auth_headers, signed_contact
 
 
 class OrderTests(unittest.TestCase):
@@ -14,6 +14,7 @@ class OrderTests(unittest.TestCase):
         database = patch.object(db, "DB_PATH", folder.name + "/orders.db")
         database.start()
         self.addCleanup(database.stop)
+        empty_database()
         from app import app
         db.init_db()
         self.client = app.test_client()
@@ -365,3 +366,29 @@ class OrderTests(unittest.TestCase):
         with patch.object(smart.requests,"post",side_effect=smart.requests.ConnectionError("/bottest-token/")), self.assertLogs() as logs:
             smart._send("5","salom")
         self.assertNotIn("test-token",str(logs.output))
+
+    def test_simultaneous_bookings_never_oversell(self):
+        from concurrent.futures import ThreadPoolExecutor
+        db.insert_ad({"id":"trip","role":"driver","name":"T","phone":"456","from":"A","to":"B","type":"now",
+                      "price":"1000","seats":3,"lat":39.7123456,"lng":66.8123456,"created_at":db.now_ts()})
+        with ThreadPoolExecutor(6) as pool:
+            results=list(pool.map(lambda _:db.create_booking("trip","123","456","2030-01-01T10:00",1),range(12)))
+        self.assertEqual((sum(r is not None for r in results),db.get_ad("trip")["seats"]),(3,0))
+        self.assertEqual((db.get_ad("trip")["lat"],db.get_ad("trip")["lng"]),(39.7123456,66.8123456))
+
+    def test_every_read_works_and_is_json(self):
+        db.create_promo("x",10);db.create_promo("X",20,2)
+        self.assertEqual(db.apply_promo("x")["discount_percent"],20)
+        db.add_donation("123",5000);db.set_daily_deal("t","b");db.add_like("a","456");db.add_view("a","v")
+        db.toggle_favorite("123","456");db.create_ticket("123","s","m");db.add_news("t","b");db.add_route_subscription("123","A","B")
+        db.set_driver_verified("456",1);db.recalc_driver_level_and_trust("456")
+        self.assertTrue(smart.driver_verified("456"))
+        for url in ("analytics","monetization","ops-analytics","reports","accounts","safety"):
+            self.assertEqual(self.client.get("/api/admin/"+url,headers=auth_headers(10)).status_code,200,url)
+        for url in ("ads","orders/stats","driver-of-week","daily-deal","drivers/top","drivers/456/profile","drivers/456/reviews","news",
+                    "favorites?user_phone=123","notifications?user_phone=123","support/tickets?user_phone=123",
+                    "subscriptions/routes?user_phone=123","moderation/score?actor_phone=123","bookings/reminders",
+                    "smart/match?from=A&to=B&seats=1&max_price=100"):
+            r=self.client.get("/api/"+url,headers=auth_headers(10 if url in ("orders/stats","bookings/reminders") else 1))
+            self.assertEqual(r.status_code,200,url)
+        self.assertEqual(db.monetization_overview()["donations_total"],5000.0)

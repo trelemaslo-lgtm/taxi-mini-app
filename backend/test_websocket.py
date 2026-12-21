@@ -10,6 +10,7 @@ from starlette.websockets import WebSocketDisconnect
 from werkzeug.serving import make_server
 import db
 import smart
+import test_auth_helpers  # keeps tests away from the real database
 
 
 class ChatTests(unittest.TestCase):

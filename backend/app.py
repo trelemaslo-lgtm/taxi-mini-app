@@ -323,7 +323,8 @@ def api_smart_match():
          start in a["from"].casefold() and end in a["to"].casefold() and a["seats"]>=count and
          str(a["price"]).isdecimal() and 0<int(a["price"])<=price]
     ads.sort(key=lambda a:(int(a["price"]),-a["created_at"]))
-    for a in ads[:30]:a["verified"]=smart.driver_verified(a["phone"])
+    verified=smart.verified_drivers()
+    for a in ads[:30]:a["verified"]=a["phone"] in verified
     return jsonify(ok=True,ads=ads[:30])
 
 
@@ -367,13 +368,17 @@ def api_auth_telegram():
 @app.get("/api/ads")
 def api_ads_list():
     ads = db.list_ads()
-    # attach points + views
+    return jsonify(with_owner_stats(ads))
+
+
+def with_owner_stats(ads):
+    stats, views = db.stats_for({a["phone"] for a in ads}), db.count_views([a["id"] for a in ads])
+    verified = smart.verified_drivers()
     for a in ads:
-        stats = db.get_user_stats(a["phone"])
-        a.update({k: stats[k] for k in ("points", "rating", "ratings_count", "tags")})
-        a["views"] = db.count_views_for_ad(a["id"])
-        a["verified"] = bool(a["role"]=="driver" and smart.driver_verified(a["phone"]))
-    return jsonify(ads)
+        a.update({k: stats[a["phone"]][k] for k in ("points", "rating", "ratings_count", "tags")})
+        a["views"] = views[a["id"]]
+        a["verified"] = a["role"] == "driver" and a["phone"] in verified
+    return ads
 
 
 SEAT_IDS = {"front", "rear_left", "rear_middle", "rear_right"}
@@ -446,7 +451,7 @@ def api_ads_get(ad_id):
 
     stats = db.get_user_stats(ad["phone"])
     ad.update({k: stats[k] for k in ("points", "rating", "ratings_count", "tags")})
-    ad["views"] = db.count_views_for_ad(ad_id)
+    ad["views"] = db.count_views([ad_id])[ad_id]
     return jsonify(ad)
 
 
@@ -458,7 +463,7 @@ def api_ads_view(ad_id):
 
     viewer_key = g.account["phone"]
     changed = db.add_view(ad_id, viewer_key, cooldown_seconds=3600)
-    return jsonify({"ok": True, "counted": changed, "views": db.count_views_for_ad(ad_id)})
+    return jsonify({"ok": True, "counted": changed, "views": db.count_views([ad_id])[ad_id]})
 
 
 @app.post("/api/ads/<ad_id>/like")
@@ -770,9 +775,9 @@ def api_daily_deal_set():
 def api_top_drivers():
     limit = int(request.args.get("limit", "10"))
     drivers = db.top_drivers(limit=limit)
+    stats = db.stats_for([d["phone"] for d in drivers])
     for d in drivers:
-        stats = db.get_user_stats(d["phone"])
-        d.update(rating=stats["rating"], ratings_count=stats["ratings_count"])
+        d.update({k: stats[d["phone"]][k] for k in ("rating", "ratings_count")})
     return jsonify({"ok": True, "drivers": drivers})
 
 

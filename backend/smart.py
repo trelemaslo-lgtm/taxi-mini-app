@@ -208,7 +208,8 @@ def _send(chat_id, text):
 
 def set_notify(tg, driver, enabled):
     with db.get_conn() as conn:
-        conn.execute("INSERT OR REPLACE INTO telegram_notify VALUES(?,?,?)",(tg,int(driver),int(enabled)))
+        conn.execute("""INSERT INTO telegram_notify VALUES(?,?,?) ON CONFLICT(telegram_id)
+            DO UPDATE SET driver=excluded.driver,enabled=excluded.enabled""",(tg,int(driver),int(enabled)))
 
 
 def notify(conn, phone, title, body):
@@ -276,8 +277,11 @@ def alert(order_id,phone,message):
         notify(conn,order["driver_phone"] if phone==order["client_phone"] else order["client_phone"],"Xavfsizlik xabari","Safar ishtirokchisi yordam so‘radi. Ilovadagi safarni tekshiring.")
         return aid
 
-def driver_verified(phone):
+def verified_drivers():
     with db.get_conn() as conn:
-        row=conn.execute("""SELECT d.verified FROM driver_profiles d JOIN account_bindings a
-            ON a.phone=d.phone WHERE d.phone=? AND a.driver_allowed=1""",(phone,)).fetchone()
-        return bool(row and row["verified"])
+        return {r["phone"] for r in conn.execute("""SELECT d.phone FROM driver_profiles d JOIN account_bindings a
+            ON a.phone=d.phone WHERE d.verified=1 AND a.driver_allowed=1""")}
+
+
+def driver_verified(phone):
+    return phone in verified_drivers()
