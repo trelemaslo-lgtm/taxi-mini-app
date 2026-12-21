@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 import db
 import smart
-from test_auth_helpers import headers as auth_headers
+from test_auth_helpers import headers as auth_headers, signed_contact
 
 
 class OrderTests(unittest.TestCase):
@@ -243,3 +243,41 @@ class OrderTests(unittest.TestCase):
         self.assertEqual(self.post("/api/bookings",json={"client_phone":"123","driver_phone":"998 90 123 45 67",
                          "booking_time":"2030-01-01T10:00","seats":1}).status_code,200)
         self.assertEqual(len(db.driver_calendar("+998901234567")),1)
+
+    def share(self, uid, contact, driver=False):
+        return self.client.post("/api/account/contact",json={"contact":contact,"driver_requested":driver},headers=auth_headers(uid))
+
+    def test_telegram_contact_binds_without_admin(self):
+        self.assertEqual(self.client.get("/api/ads",headers=auth_headers(50)).status_code,403)
+        r=self.share(50,signed_contact(50,"998901112233"),driver=True)
+        self.assertEqual(r.status_code,200)
+        self.assertEqual(r.json["binding"]["phone"],"+998901112233")
+        self.assertEqual(self.client.get("/api/ads",headers=auth_headers(50)).status_code,200)
+        # driver rights still wait for the admin
+        self.assertEqual(r.json["binding"]["driver_allowed"],0)
+        orders="/api/orders?role=driver&phone=%2B998901112233"
+        self.assertEqual(self.client.get(orders,headers=auth_headers(50)).status_code,403)
+        self.assertEqual([(x["telegram_id"],x["driver_requested"]) for x in smart.requests_list()],[("50",1)])
+        approve={"telegram_id":"50","phone":"+998901112233","driver_allowed":True}
+        self.assertEqual(self.client.post("/api/admin/accounts/approve",json=approve,headers=auth_headers(10)).status_code,200)
+        self.assertEqual(self.client.get(orders,headers=auth_headers(50)).status_code,200)
+        # sharing again keeps the granted driver rights
+        self.assertEqual(self.share(50,signed_contact(50,"+998901112233")).json["binding"]["driver_allowed"],1)
+
+    def test_contact_cannot_be_forged_or_stolen(self):
+        import time
+        good=signed_contact(51,"998901112244")
+        self.assertEqual(self.client.post("/api/account/contact",json={"contact":good}).status_code,401)
+        for bad in (signed_contact(52,"998901112244"),              # someone else's contact
+                    good.replace("998901112244","998901112255"),    # edited number
+                    signed_contact(51,"998901112244",token="other"),
+                    signed_contact(51,"998901112244",timestamp=int(time.time())-3600),
+                    auth_headers(51)["X-Telegram-Init-Data"],       # validly signed, but no contact
+                    "","contact=1",None,5):
+            with self.subTest(bad=bad):
+                self.assertEqual(self.share(51,bad).status_code,400)
+        self.assertIsNone(smart.binding("51"))
+        self.assertEqual(self.share(51,good).status_code,200)
+        self.assertEqual(self.share(52,signed_contact(52,"+998901112244")).status_code,409)
+        self.assertEqual(self.share(51,signed_contact(51,"998909999999")).status_code,409)
+        self.assertEqual(smart.binding("51")["phone"],"+998901112244")
