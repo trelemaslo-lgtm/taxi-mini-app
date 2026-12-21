@@ -13,7 +13,7 @@
 // ============================================================
 
 // =================== CONFIG ===================
-const API = "https://taxi-backend-5kl2.onrender.com";
+const API = "https://taxi-mini-app.onrender.com";
 const WS_URL = "wss://ws-server-jd2x.onrender.com/ws"; // change if needed
 
 const AUTO_DELETE_SECONDS = 60 * 60;
@@ -578,16 +578,26 @@ function applyTelegramUserToProfileForm(user){
 async function verifyTelegramAuth(){
   TG_AUTH=null;
   const initData=window.Telegram?.WebApp?.initData || "";
-  if(!initData)return false;
+  const fail=message=>{qs("authMessage").textContent=message;return false;};
+  if(!initData)return fail("Telegram ma’lumotlari kelmadi. Ilovani yopib, bot menyusidan qayta oching.");
+  const controller=new AbortController();
+  const timeout=setTimeout(()=>controller.abort(),90000);
+  const slow=setTimeout(()=>{qs("authMessage").textContent="Serverdan javob kutilmoqda. Birinchi ulanish bir daqiqadan ko‘proq vaqt olishi mumkin.";},6000);
   try{
     const res=await apiFetch(API+"/api/auth/telegram",{method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({initData}),signal:AbortSignal.timeout(15000)});
-    const data=await res.json();
-    if(!res.ok || !data.ok)return false;
+      body:JSON.stringify({initData}),signal:controller.signal});
+    if(res.status===404)return fail("Kirish xizmati topilmadi (404). Administrator server manzilini tekshirishi kerak.");
+    const data=await res.json().catch(()=>null);
+    if(data?.error==="missing_bot_token")return fail("Serverda bot tokeni sozlanmagan. Administratorga murojaat qiling.");
+    if(data?.error==="stale_auth_data")return fail("Sessiya tugagan. Ilovani yopib, bot menyusidan qayta oching.");
+    if(res.status===401)return fail("Telegram imzosi tasdiqlanmadi. Bot menyusidan qayta oching. Xato takrorlansa, administratorga xabar bering.");
+    if(!res.ok || !data?.ok || !data.profile || !("binding" in data))return fail("Kirish xizmati kutilmagan javob berdi (HTTP "+res.status+"). Administratorga xabar bering.");
     TG_AUTH={...data.profile,is_admin:data.is_admin===true,binding:data.binding};
     checkAdmin();
     return true;
-  }catch{return false;}
+  }catch{
+    return fail(controller.signal.aborted?"Server vaqtida javob bermadi. Qayta tekshiring.":"Serverga ulanib bo‘lmadi. Internet aloqasini tekshiring.");
+  }finally{clearTimeout(timeout);clearTimeout(slow);}
 }
 
 function isTelegramWebApp(){
@@ -1274,7 +1284,7 @@ function openChat(phone,name){
 
 // =================== CHAT WS ===================
 async function connectWs(){
-  if(wsConnecting || wsConnected || (ws && ws.readyState === WebSocket.CONNECTING)) return;
+  if(wsConnecting || wsConnected || (ws && ws.readyState <= WebSocket.OPEN)) return; // OPEN: still waiting for "hello"
   const me = getProfile()?.phone;
   if(!me){
     toast("❗ Chat uchun profil kerak", true);
@@ -1285,8 +1295,8 @@ async function connectWs(){
     const res=await apiFetch(API+"/api/chat/ticket",{method:"POST"});
     if(!res.ok)throw Error("chat_not_configured");
     const data=await res.json();
-    ws = new WebSocket(WS_URL);
-    ws.onopen = ()=>ws.send(JSON.stringify({type:"auth",ticket:data.ticket}));
+    const socket = ws = new WebSocket(WS_URL);
+    ws.onopen = ()=>socket.send(JSON.stringify({type:"auth",ticket:data.ticket}));
     ws.onmessage = (ev)=>{
       try{
         const msg = JSON.parse(ev.data);
@@ -1296,12 +1306,13 @@ async function connectWs(){
       }catch(e){}
     };
     ws.onclose = ()=>{
+      if(ws !== socket) return; // a newer connection already replaced this one
       wsConnected = false;
       ws = null;
       scheduleChatReconnect();
     };
     ws.onerror = ()=>{
-      wsConnected = false;
+      if(ws === socket) wsConnected = false;
     };
   }catch(e){
     toast("Chat ulanishi mavjud emas",true);
@@ -2211,7 +2222,7 @@ window.setOrderStatus = async (orderId, status, pin)=>{
       body: JSON.stringify({ actor_phone: p.phone, status, pin })
     });
     const j = await r.json();
-    if(!r.ok || !j.ok){toast(j.error==="invalid_pin"?"PIN noto‘g‘ri":j.error==="pin_locked"?"PIN bloklandi. Admin bilan bog‘laning":"Holat yangilanmadi",true);return false;}
+    if(!r.ok || !j.ok){toast(j.error==="invalid_pin"?"PIN noto‘g‘ri":j.error==="pin_locked"?"PIN bloklandi. Yo‘lovchidan yangi PIN yaratishni so‘rang":"Holat yangilanmadi",true);return false;}
     toast("Safar holati yangilandi");
     await loadOrders();
     return true;

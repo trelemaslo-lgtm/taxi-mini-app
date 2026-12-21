@@ -52,6 +52,16 @@ def canonical_phone(phone):
     return digits if 7 <= len(digits) <= 15 else None
 
 
+def bound_phone(phone):
+    """The approved account's own spelling of this number, or the input if unknown."""
+    canonical = canonical_phone(phone)
+    if not canonical:
+        return phone
+    with db.get_conn() as conn:
+        row = conn.execute("SELECT phone FROM account_bindings WHERE canonical=?", (canonical,)).fetchone()
+        return row["phone"] if row else phone
+
+
 def request_binding(tg, phone, driver):
     with db.get_conn() as conn:
         conn.execute("""INSERT INTO binding_requests VALUES(?,?,?,?)
@@ -84,6 +94,21 @@ def approve(tg, phone, driver):
         if not driver:
             conn.execute("UPDATE driver_profiles SET verified=0 WHERE phone=?", (phone,))
         return True
+
+
+def bind_verified(tg, phone):
+    """Bind a Telegram-signed number as a passenger. Never takes over another account's number."""
+    canonical = canonical_phone(phone)
+    with db.get_conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        existing = conn.execute("SELECT * FROM account_bindings WHERE telegram_id=? OR canonical=?",
+                                (tg,canonical)).fetchall()
+        if existing:
+            same = len(existing)==1 and existing[0]["telegram_id"]==tg and existing[0]["canonical"]==canonical
+            return dict(existing[0]) if same else None
+        conn.execute("INSERT INTO account_bindings VALUES(?,?,?,0,?)", (tg,phone,canonical,db.now_ts()))
+        conn.execute("DELETE FROM binding_requests WHERE telegram_id=?", (tg,))
+        return dict(conn.execute("SELECT * FROM account_bindings WHERE telegram_id=?", (tg,)).fetchone())
 
 
 def ticket(phone):

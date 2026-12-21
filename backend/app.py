@@ -28,7 +28,8 @@ def handle_bad_input(e):
     return jsonify({"ok": False, "error": "invalid_input", "detail": str(e)}), 400
 
 
-def verify_telegram_init_data(init_data: str, bot_token: str, max_age_seconds: int = 86400):
+def verify_telegram_signature(init_data: str, bot_token: str, max_age_seconds: int = 86400):
+    """Check Telegram's signature and age; returns the signed fields."""
     pairs = dict(parse_qsl(init_data, keep_blank_values=True))
     received_hash = pairs.pop("hash", None)
     if not received_hash:
@@ -48,6 +49,13 @@ def verify_telegram_init_data(init_data: str, bot_token: str, max_age_seconds: i
     now = int(time.time())
     if auth_date > now + 60 or now - auth_date > max_age_seconds:
         return False, "stale_auth_data", None
+    return True, "ok", pairs
+
+
+def verify_telegram_init_data(init_data: str, bot_token: str, max_age_seconds: int = 86400):
+    ok, reason, pairs = verify_telegram_signature(init_data, bot_token, max_age_seconds)
+    if not ok:
+        return False, reason, None
 
     raw_user = pairs.get("user")
     if not raw_user:
@@ -60,7 +68,7 @@ def verify_telegram_init_data(init_data: str, bot_token: str, max_age_seconds: i
 
     if not isinstance(user, dict) or not user.get("id"):
         return False, "invalid_user", None
-    return True, "ok", {"user": user, "auth_date": auth_date}
+    return True, "ok", {"user": user, "auth_date": int(pairs["auth_date"])}
 
 
 def configured_admin_ids():
@@ -132,7 +140,7 @@ def require_bound_identity():
         return jsonify(ok=False,error="telegram_auth_required"),401
     g.tg=str(parsed["user"]["id"])
     g.account=smart.binding(g.tg)
-    if ep in ("api_account_request","api_account_status"):
+    if ep in ("api_account_request","api_account_status","api_account_contact"):
         return
     if not g.account:
         return jsonify(ok=False,error="phone_approval_required"),403
@@ -181,6 +189,34 @@ def api_account_request():
         return jsonify(ok=False,error="phone_already_bound"),409
     smart.request_binding(g.tg,phone,driver)
     return jsonify(ok=True,pending=True)
+
+
+@app.post("/api/account/contact")
+def api_account_contact():
+    """Bind the number Telegram itself signed for this user. Driver rights still need an admin."""
+    data=request.get_json(force=True)
+    if not isinstance(data,dict) or not isinstance(data.get("contact"),str):
+        return jsonify(ok=False,error="invalid_contact"),400
+    driver=data.get("driver_requested",False)
+    if type(driver) is not bool:
+        return jsonify(ok=False,error="invalid_contact"),400
+    ok,_,fields=verify_telegram_signature(data["contact"],os.environ.get("TELEGRAM_BOT_TOKEN","").strip(),600)
+    try:
+        contact=json.loads(fields["contact"]) if ok else None
+    except (KeyError,ValueError):
+        contact=None
+    # The contact must belong to the signed-in user, not to someone whose contact was forwarded.
+    if not isinstance(contact,dict) or str(contact.get("user_id"))!=g.tg:
+        return jsonify(ok=False,error="invalid_contact"),400
+    phone=smart.canonical_phone(str(contact.get("phone_number","")))
+    if not phone:
+        return jsonify(ok=False,error="invalid_contact"),400
+    account=smart.bind_verified(g.tg,"+"+phone)
+    if not account:
+        return jsonify(ok=False,error="binding_conflict"),409
+    if driver and not account["driver_allowed"]:
+        smart.request_binding(g.tg,account["phone"],True)
+    return jsonify(ok=True,binding=account)
 
 
 @app.get("/api/admin/accounts")
@@ -344,6 +380,12 @@ def api_ads_create():
             if not data.get(k):
                 return jsonify({"ok": False, "error": f"missing_{k}"}), 400
 
+        if data["role"] not in ("driver", "client"):
+            return jsonify({"ok": False, "error": "invalid_role"}), 400
+        seats = int(data.get("seats") or 0)
+        if not 0 <= seats <= 6:
+            return jsonify({"ok": False, "error": "invalid_seats"}), 400
+
         layout = data.get("seat_layout")
         if layout is not None and (data.get("role") != "driver" or not valid_seat_ids(layout)
                                    or len(layout) != data.get("seats")):
@@ -361,7 +403,7 @@ def api_ads_create():
             "to": data.get("to"),
             "type": data.get("type"),
             "price": data.get("price"),
-            "seats": int(data.get("seats", 0)),
+            "seats": seats,
             "seat_layout": layout,
             "comment": data.get("comment", ""),
             "lat": data.get("lat", None),
@@ -371,6 +413,8 @@ def api_ads_create():
 
         db.insert_ad(ad)
         return jsonify({"ok": True, "id": ad_id})
+    except (ValueError, TypeError):
+        raise  # bad input: handle_bad_input answers 400
     except Exception as e:
         return jsonify({"ok": False, "error": str(e)}), 500
 
@@ -821,6 +865,9 @@ def api_booking_create():
     selected = data.get("seat_ids")
     if selected is not None and (not valid_seat_ids(selected) or len(selected) != seats):
         return jsonify({"ok": False, "error": "invalid_seat_ids"}), 400
+    if not ad_id:
+        # Hand-typed number: use the spelling stored for the driver ("+998 90..." vs "+99890...").
+        driver_phone = smart.bound_phone(driver_phone)
     row = db.create_booking(ad_id, client_phone, driver_phone, booking_time, seats, selected)
     if row is None:
         return jsonify({"ok": False, "error": "booking_unavailable"}), 409

@@ -150,10 +150,14 @@
           <h1>Hisobni tasdiqlash</h1>
           <p id="authMessage">Telegram orqali kirish talab qilinadi.</p>
           <div id="bindingForm" hidden>
-            <label class="field"><span>Telefon raqami</span><input id="bindingPhone" type="tel" placeholder="+998..." autocomplete="tel"></label>
             <label class="seat-enable"><input type="checkbox" id="bindingDriver"> Haydovchi sifatida ham ishlamoqchiman</label>
-            <button class="btn primary full" id="bindingSubmit" onclick="requestBinding()">Tasdiqlash so‘rovi</button>
-            <p class="hint">Admin telefon egaligini tekshirgach hisob faollashadi.</p>
+            <button class="btn primary full" id="contactShare" onclick="shareContact()"><svg class="i"><use href="#i-phone"/></svg> Telefon raqamini ulashish</button>
+            <details id="manualBinding">
+              <summary class="hint">Adminga so‘rov yuborish</summary>
+              <label class="field"><span>Telefon raqami</span><input id="bindingPhone" type="tel" placeholder="+998..." autocomplete="tel"></label>
+              <button class="btn full" id="bindingSubmit" onclick="requestBinding()">So‘rov yuborish</button>
+              <p class="hint">Admin tekshirgach ruxsat beriladi.</p>
+            </details>
           </div>
           <button class="btn full" onclick="startAuthenticatedApp()">Qayta tekshirish</button>
           <button id="authReturn" class="btn full" onclick="nav('home')" hidden>Ilovaga qaytish</button>

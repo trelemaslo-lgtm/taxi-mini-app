@@ -26,11 +26,14 @@ async function startAuthenticatedApp(){
   qs("authMessage").textContent="Hisob tekshirilmoqda…";
   try{
     const ok=await verifyTelegramAuth();
-    if(!ok){qs("authMessage").textContent="Telegram orqali ilovani oching yoki internet va bot sozlamalarini tekshiring.";return;}
+    if(!ok)return;
     const account=TG_AUTH.binding;
     if(!account){
       qs("bindingForm").hidden=false;
-      qs("authMessage").textContent="Telefon raqamingizni admin tasdiqlashi kerak.";
+      qs("contactShare").hidden=false;
+      qs("manualBinding").open=false;
+      qs("bindingPhone").readOnly=false;
+      qs("authMessage").textContent="Kirish uchun Telegram raqamingizni ulashing. Admin kutish shart emas.";
       return;
     }
     // Never attach another account's local profile or cached feed to this identity.
@@ -59,6 +62,35 @@ async function startAuthenticatedApp(){
     else showScreen("screen-role");
     checkAdmin();
   }finally{authBusy=false;}
+}
+// Telegram signs the shared contact, so the server can trust the number without an admin.
+function askTelegramContact(){
+  return new Promise((resolve,reject)=>{
+    try{Telegram.WebApp.requestContact((sent,event)=>resolve(sent?(event?.response||""):null));}
+    catch(e){reject(e);}
+  });
+}
+async function shareContact(){
+  const button=qs("contactShare");
+  if(button.disabled)return;
+  button.disabled=true;
+  const manual=text=>{qs("manualBinding").open=true;qs("authMessage").textContent=text;};
+  try{
+    let contact;
+    try{contact=await askTelegramContact();}
+    catch{return manual("Telegram ilovangiz raqam ulashishni qo‘llamaydi. Telegram’ni yangilang yoki pastda adminga so‘rov yuboring.");}
+    if(contact===null)return toast("Raqam ulashilmadi",true);
+    if(!contact)return toast("Telegram raqamni yubormadi. Qayta urinib ko‘ring.",true);
+    const driver=qs("bindingDriver").checked;
+    const r=await apiFetch(API+"/api/account/contact",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({contact,driver_requested:driver})});
+    const j=await r.json().catch(()=>({}));
+    if(r.status===409)return manual("Bu raqam boshqa hisobga bog‘langan. Pastda adminga so‘rov yuboring.");
+    if(!r.ok||!j.ok)return manual("Raqam tasdiqlanmadi. Qayta urinib ko‘ring yoki pastda adminga so‘rov yuboring.");
+    toast(driver&&!j.binding.driver_allowed?"Raqam tasdiqlandi. Haydovchi ruxsatini admin beradi.":"Raqam tasdiqlandi");
+    await startAuthenticatedApp();
+  }catch{toast("Serverga ulanib bo‘lmadi",true);}
+  finally{button.disabled=false;}
 }
 async function requestBinding(){
   const button=qs("bindingSubmit");
@@ -155,7 +187,7 @@ async function refreshSmartRide(initial){
     if(!active)await stopSmartGPS();
     renderLocation(ride.location);
     const pinHost=qs("smartPin");
-    if(initial || pinHost.dataset.status!==ride.status || (ride.pin_locked && pinHost.dataset.locked!=="true")){
+    if(initial || pinHost.dataset.status!==ride.status || pinHost.dataset.locked!==String(ride.pin_locked)){
       pinHost.dataset.status=ride.status;
       pinHost.dataset.locked=String(ride.pin_locked);
       pinHost.replaceChildren();
@@ -290,6 +322,8 @@ function requestDriverApproval(){
   showScreen("screen-auth");
   qs("bindingForm").hidden=false;
   qs("authReturn").hidden=false;
+  qs("contactShare").hidden=true;
+  qs("manualBinding").open=true;
   qs("bindingPhone").value=TG_AUTH.binding.phone;
   qs("bindingPhone").readOnly=true;
   qs("bindingDriver").checked=true;

@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 import db
 import json
-from test_auth_helpers import signed_data
+from test_auth_helpers import signed_contact, signed_data
 os.environ["TELEGRAM_BOT_TOKEN"]="test-token"
 os.environ["WS_AUTH_SECRET"]="x"*40
 
@@ -31,6 +31,7 @@ with tempfile.TemporaryDirectory() as folder:
             path = ROOT / "frontend" / (u.path.lstrip("/") or "index.html")
             return r.fulfill(path=str(path))
         if u.path.startswith("/api/"):
+            assert u.hostname == "taxi-mini-app.onrender.com", u.hostname
             response = client.open(u.path + ("?"+u.query if u.query else ""), method=r.request.method,
                                    data=r.request.post_data, content_type="application/json",headers={"X-Telegram-Init-Data":r.request.headers.get("x-telegram-init-data","")})
             return r.fulfill(status=response.status_code, body=response.get_data(),
@@ -52,6 +53,16 @@ with tempfile.TemporaryDirectory() as folder:
             p.goto("https://test.local/")
             p.wait_for_timeout(1000)
             return p
+        token=os.environ.pop("TELEGRAM_BOT_TOKEN")
+        try:
+            unconfigured=page("client","123")
+            assert "bot tokeni sozlanmagan" in unconfigured.inner_text("#authMessage")
+            assert unconfigured.evaluate("TG_AUTH === null")
+        finally:
+            os.environ["TELEGRAM_BOT_TOKEN"]=token
+        unconfigured.click("#screen-auth button[onclick='startAuthenticatedApp()']")
+        unconfigured.wait_for_selector("#navCreate",state="visible",timeout=5000)
+        unconfigured.close()
         driver=page("driver","456")
         passenger=page("client","123")
         driver.click("#navCreate")
@@ -152,6 +163,27 @@ with tempfile.TemporaryDirectory() as folder:
                 assert passenger.evaluate("document.documentElement.scrollWidth") == width
                 assert passenger.evaluate("()=>{const e=document.querySelector('.open .sheet-body');return e.scrollWidth<=e.clientWidth+1}"), (width,sheet)
             passenger.keyboard.press("Escape")
+        # A new passenger signs in by sharing the Telegram contact, with no admin involved.
+        fresh=browser.new_page(viewport={"width":375,"height":812},service_workers="block")
+        fresh.on("pageerror", lambda e: errors.append(str(e)))
+        fresh.route("**/*",route)
+        fresh.add_init_script(f"window.Telegram={{WebApp:{{initData:{json.dumps(signed_data(7))},ready:()=>{{}},expand:()=>{{}},requestContact:cb=>window.declined?cb(true,{{response:{json.dumps(signed_contact(7,'998901234567'))}}}):(window.declined=true,cb(false,{{}}))}}}};localStorage.sfx='0'")
+        fresh.goto("https://test.local/")
+        fresh.locator("#contactShare").wait_for()
+        fresh.click("#contactShare")   # first answer: user declines
+        fresh.wait_for_timeout(300)
+        assert smart.binding("7") is None
+        fresh.click("#contactShare")   # second answer: shared
+        fresh.locator("#screen-role.active").wait_for()
+        assert smart.binding("7")["phone"]=="+998901234567"
+        fresh.click("#screen-role button[onclick*='client']")
+        fresh.click("#screen-profile button[onclick='saveProfile()']")
+        fresh.locator("#screen-home.active").wait_for()
+        fresh.evaluate("requestDriverApproval()")
+        assert fresh.locator("#contactShare").is_hidden() and fresh.locator("#bindingSubmit").is_visible()
+        fresh.click("#bindingSubmit")
+        fresh.wait_for_timeout(300)
+        assert smart.requests_list()[0]["telegram_id"]=="7"
         assert not errors,errors
         print("SMART browser integration passed")
         browser.close()
