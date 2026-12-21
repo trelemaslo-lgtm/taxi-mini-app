@@ -4,6 +4,11 @@ import json
 import time
 from urllib.parse import urlencode
 
+import smart
+
+# Tests never write to real Telegram users.
+smart.deliver=lambda chat_ids,text:None
+
 
 def signed_data(user_id, token="test-token", timestamp=None):
     pairs={"auth_date":str(int(time.time()) if timestamp is None else timestamp),

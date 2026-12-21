@@ -117,7 +117,7 @@ PATH_FIELDS = {"api_user_stats","api_driver_availability","api_driver_calendar"}
 BOUND_READS = {"api_ads_list","api_ads_get","api_driver_of_week","api_daily_deal_get",
     "api_top_drivers","api_driver_profile","api_driver_reviews","api_news_list",
     "api_payment_providers","api_maps_deeplink","api_ads_view","api_ads_like",
-    "api_promo_apply","api_ws_ticket","api_smart_ride","api_smart_location",
+    "api_promo_apply","api_ws_ticket","api_account_notify","api_smart_ride","api_smart_location",
     "api_smart_alert","api_smart_match","api_mark_notifications","api_smart_pin_reset"}
 DRIVER_ACTIONS={"api_orders_respond","api_orders_status","api_driver_availability","api_driver_calendar","api_smart_location"}
 
@@ -127,7 +127,7 @@ def require_bound_identity():
     if request.method=="OPTIONS" or not request.path.startswith("/api/"):
         return
     ep=request.endpoint
-    if ep in ("health","api_auth_telegram"):
+    if ep in ("health","api_auth_telegram","api_ws_verify"):
         return
     if getattr(g,"admin",False):
         return
@@ -214,6 +214,16 @@ def api_account_contact():
     return jsonify(ok=True,binding=account)
 
 
+@app.post("/api/account/notify")
+def api_account_notify():
+    """Whether the bot may write to this user, and whether they want new requests as a driver."""
+    data=request.get_json(force=True) or {}
+    if type(data.get("driver")) is not bool or type(data.get("enabled")) is not bool:
+        return jsonify(ok=False,error="invalid_input"),400
+    smart.set_notify(g.tg,data["driver"],data["enabled"])
+    return jsonify(ok=True)
+
+
 @app.get("/api/admin/accounts")
 def api_admin_accounts():
     return jsonify(ok=True,requests=smart.requests_list())
@@ -232,8 +242,14 @@ def api_admin_approve():
 
 @app.post("/api/chat/ticket")
 def api_ws_ticket():
-    value=smart.ticket(g.account["phone"])
-    return (jsonify(ok=True,ticket=value) if value else (jsonify(ok=False,error="chat_not_configured"),503))
+    return jsonify(ok=True,ticket=smart.ticket(g.account["phone"]))
+
+
+@app.post("/api/chat/verify")
+def api_ws_verify():
+    """For the chat server: whose signed ticket is this?"""
+    data=smart.check_ticket((request.get_json(force=True) or {}).get("ticket"))
+    return jsonify(data) if data else (jsonify(ok=False,error="invalid_ticket"),403)
 
 
 @app.get("/api/smart/rides/<order_id>")
@@ -354,7 +370,7 @@ def api_ads_list():
     # attach points + views
     for a in ads:
         stats = db.get_user_stats(a["phone"])
-        a.update({k: stats[k] for k in ("points", "rating", "ratings_count")})
+        a.update({k: stats[k] for k in ("points", "rating", "ratings_count", "tags")})
         a["views"] = db.count_views_for_ad(a["id"])
         a["verified"] = bool(a["role"]=="driver" and smart.driver_verified(a["phone"]))
     return jsonify(ads)
@@ -429,7 +445,7 @@ def api_ads_get(ad_id):
         return jsonify({"ok": False, "error": "not_found"}), 404
 
     stats = db.get_user_stats(ad["phone"])
-    ad.update({k: stats[k] for k in ("points", "rating", "ratings_count")})
+    ad.update({k: stats[k] for k in ("points", "rating", "ratings_count", "tags")})
     ad["views"] = db.count_views_for_ad(ad_id)
     return jsonify(ad)
 
@@ -532,6 +548,7 @@ def api_orders_create():
         "people_count": count,
         "note": str(data.get("note", "")).strip(),
     })
+    smart.announce_order(order)
     return jsonify({"ok": True, "order": order})
 
 
@@ -547,7 +564,7 @@ def api_orders_list():
     given=db.ratings_given(phone)
     for row in rows:
         row["service_kind"]=kinds.get(row["id"],"ride")
-        row["my_rating"]=given.get(row["id"])
+        row["my_rating"],row["my_tags"]=given.get(row["id"],(None,[]))
         if row["client_phone"]!=phone and (row["status"] in ("pending","offered") or (row["status"]=="canceled" and row["id"] not in accepted)):
             row["client_phone"]=""
             row["client_name"]=""
@@ -621,7 +638,10 @@ def api_orders_rate(order_id):
     rating = data.get("rating")
     if type(rating) is not int or not 1 <= rating <= 5:
         return jsonify(ok=False,error="invalid_rating"),400
-    stats = db.rate_order(order_id, str(data.get("actor_phone","")).strip(), rating)
+    tags = data.get("tags", [])
+    if not isinstance(tags,list) or not all(isinstance(t,str) for t in tags):
+        return jsonify(ok=False,error="invalid_tags"),400
+    stats = db.rate_order(order_id, str(data.get("actor_phone","")).strip(), rating, tags)
     if not stats:
         return jsonify(ok=False,error="ride_not_finished"),409
     return jsonify(ok=True,rating=stats["rating"],ratings_count=stats["ratings_count"])
