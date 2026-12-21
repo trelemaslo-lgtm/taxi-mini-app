@@ -62,6 +62,7 @@ async function startAuthenticatedApp(){
       }
     }catch{}
     currentAds=null;
+    qs("driverRequestRow").hidden=!!account.driver_allowed;
     qs("p-phone").value=account.phone;
     qs("p-phone").readOnly=true;
     qs("ep-phone").readOnly=true;
@@ -91,13 +92,12 @@ async function shareContact(){
     catch{return manual("Telegram ilovangiz raqam ulashishni qo‘llamaydi. Telegram’ni yangilang yoki pastda adminga so‘rov yuboring.");}
     if(contact===null)return toast("Raqam ulashilmadi",true);
     if(!contact)return toast("Telegram raqamni yubormadi. Qayta urinib ko‘ring.",true);
-    const driver=qs("bindingDriver").checked;
     const r=await apiFetch(API+"/api/account/contact",{method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({contact,driver_requested:driver})});
+      body:JSON.stringify({contact})});
     const j=await r.json().catch(()=>({}));
     if(r.status===409)return manual("Bu raqam boshqa hisobga bog‘langan. Pastda adminga so‘rov yuboring.");
     if(!r.ok||!j.ok)return manual("Raqam tasdiqlanmadi. Qayta urinib ko‘ring yoki pastda adminga so‘rov yuboring.");
-    toast(driver&&!j.binding.driver_allowed?"Raqam tasdiqlandi. Haydovchi ruxsatini admin beradi.":"Raqam tasdiqlandi");
+    toast("Raqam tasdiqlandi");
     await startAuthenticatedApp();
   }catch{toast("Serverga ulanib bo‘lmadi",true);}
   finally{button.disabled=false;}
@@ -277,6 +277,7 @@ async function loadSmartAdmin(){
       const row=document.createElement("div");row.className="card";
       const text=document.createElement("div");text.textContent="Telegram ID "+item.telegram_id+" · "+item.phone+(item.driver_requested?" · Haydovchi":"");
       const select=document.createElement("select");for(const [v,t] of [["client","Yo‘lovchi"],["driver","Haydovchi"]]){const o=document.createElement("option");o.value=v;o.textContent=t;select.append(o);}
+      if(item.driver_requested)select.value="driver";
       const check=document.createElement("label");check.className="seat-enable";
       const checkbox=document.createElement("input");checkbox.type="checkbox";check.append(checkbox," Telefon egaligini va tanlangan rolni tekshirdim");
       const approve=document.createElement("button");approve.className="btn primary full";approve.textContent="Tasdiqlash";approve.disabled=true;checkbox.onchange=()=>approve.disabled=!checkbox.checked;

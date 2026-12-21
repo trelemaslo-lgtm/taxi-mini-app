@@ -1060,3 +1060,9 @@ html[data-glass="on"] :is(.smart-match-tile,.smart-status,.gps-card,.auth-card,.
 .smart-admin .card{padding:12px;gap:9px;display:grid;overflow-wrap:anywhere}
 
 .quick.has-unread{position:relative}.quick.has-unread::after{content:attr(data-unread);position:absolute;top:-3px;right:7px;background:#d94252;color:white;border-radius:12px;padding:2px 5px;font-size:10px;font-weight:800}
+.ride-stars{margin-top:12px;text-align:center}
+.ride-stars>div:last-child{display:flex;justify-content:center;gap:4px;margin-top:4px}
+.ride-stars button{width:44px;height:44px;padding:0;border:0;background:none;color:var(--muted);display:grid;place-items:center;cursor:pointer}
+.ride-stars button .i{width:28px;height:28px}
+.ride-stars button.on{color:var(--amber)}
+.ride-stars button.on .i{fill:currentColor}
