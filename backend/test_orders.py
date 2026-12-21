@@ -1,0 +1,203 @@
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import db
+import smart
+from test_auth_helpers import headers as auth_headers
+
+
+class OrderTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        database = patch.object(db, "DB_PATH", folder.name + "/orders.db")
+        database.start()
+        self.addCleanup(database.stop)
+        from app import app
+        db.init_db()
+        self.client = app.test_client()
+        env=patch.dict("os.environ",{"TELEGRAM_BOT_TOKEN":"test-token","ADMIN_TELEGRAM_IDS":"10","WS_AUTH_SECRET":"x"*40})
+        env.start();self.addCleanup(env.stop)
+        with db.get_conn() as conn:
+            for uid,phone in [(1,"123"),(2,"456"),(3,"789")]:
+                conn.execute("INSERT INTO account_bindings VALUES(?,?,?,?,?)",(str(uid),phone,phone,1,db.now_ts()))
+
+    def post(self,path,json):
+        actor=next((json.get(k) for k in ("actor_phone","client_phone","driver_phone") if json.get(k)), "123")
+        return self.client.post(path,json=json,headers=auth_headers({"123":1,"456":2,"789":3}[actor]))
+
+    def submit(self, count, destination="Ingichka"):
+        return self.post("/api/orders", json={
+            "client_phone": "123", "from": "Samarqand", "to": destination,
+            "ride_time": "2030-01-01T10:00", "people_count": count,
+        })
+
+    def test_invalid_counts(self):
+        for value in (0, -1, 1.5, True, "3a", "0", 2**64):
+            with self.subTest(value=value):
+                self.assertEqual(self.submit(value).status_code, 400)
+
+    @patch.object(db, "now_ts", return_value=1700000000)
+    def test_distinct_orders_in_same_second(self, _clock):
+        first = self.submit("2")
+        second = self.submit(1, "Kattaqo‘rg‘on")
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(second.status_code, 200)
+        self.assertEqual(first.json["order"]["people_count"], 2)
+        self.assertNotEqual(first.json["order"]["id"], second.json["order"]["id"])
+
+    def test_booking_claims_only_available_driver_seats(self):
+        db.insert_ad({"id": "trip", "role": "driver", "name": "Test", "phone": "456",
+                      "from": "A", "to": "B", "type": "now", "price": "123",
+                      "seats": 2, "created_at": db.now_ts()})
+
+        def book(seats, phone="456", ad="trip"):
+            return self.post("/api/bookings", json={
+                "client_phone": "123", "driver_phone": phone, "ad_id": ad,
+                "booking_time": "2030-01-01T10:00", "seats": seats,
+            }).status_code
+
+        for count in (-1, 0, 1.5, True):
+            self.assertEqual(book(count), 400)
+        self.assertEqual(book(1, phone="999"), 409)
+        self.assertEqual(book(1), 200)
+        self.assertEqual(book(2), 409)
+        self.assertEqual(db.get_ad("trip")["seats"], 1)
+        self.assertEqual(len(db.list_bookings()), 1)
+        self.assertEqual(book(1, ad=""), 200)
+        self.assertEqual(db.get_ad("trip")["seats"], 1)
+
+    def test_seat_map_reservation_and_legacy_booking(self):
+        db.insert_ad({"id":"mapped","role":"driver","name":"Test","phone":"456","from":"A","to":"B",
+                      "type":"now","price":"25000","seats":2,"seat_layout":["front","rear_left"],"created_at":db.now_ts()})
+        def book(seat_ids, count=1):
+            data={"client_phone":"123","driver_phone":"456","ad_id":"mapped","booking_time":"2030-01-01T10:00","seats":count}
+            if seat_ids is not None:data["seat_ids"]=seat_ids
+            return self.post("/api/bookings",json=data)
+        self.assertEqual(book(["rear_right"]).status_code,409)
+        self.assertEqual(book(["front","front"],2).status_code,400)
+        self.assertEqual(book(["front"]).status_code,200)
+        self.assertEqual(book(["front"]).status_code,409)
+        self.assertEqual(db.get_ad("mapped")["seat_layout"],["rear_left"])
+        self.assertEqual(db.update_seats("mapped",4),False)
+        self.assertEqual(book(None).json["booking"]["seat_ids"],["rear_left"])
+        self.assertEqual(db.get_ad("mapped")["seats"],0)
+
+    def test_offer_requires_client_decision_and_ordered_status(self):
+        order=self.submit(1).json["order"]["id"]
+        root="/api/orders/"+order
+        offer=lambda driver,price:self.post(root+"/respond",json={"driver_phone":driver,"action":"accept","offer_price":price})
+        decision=lambda phone,accept:self.post(root+"/offer",json={"client_phone":phone,"accept":accept})
+        status=lambda phone,value:self.post(root+"/status",json={"actor_phone":phone,"status":value,"pin":smart.ride_data(order,"123").get("pin")})
+        self.assertEqual(offer("456","0").status_code,400)
+        self.assertEqual(offer("123","25000").status_code,409)
+        self.assertEqual(offer("456","25000").json["order"]["status"],"offered")
+        self.assertEqual(offer("789","23000").status_code,409)
+        self.assertEqual(decision("789",True).status_code,409)
+        self.assertEqual(decision("123",False).json["order"]["status"],"pending")
+        self.assertEqual(offer("789","23000").status_code,200)
+        self.assertEqual(decision("123",True).json["order"]["status"],"accepted")
+        self.assertNotEqual(status("789","done").status_code,200)
+        self.assertNotEqual(status("123","on_the_way").status_code,200)
+        self.assertEqual(status("789","on_the_way").status_code,200)
+        self.assertEqual(status("789","done").status_code,200)
+        self.assertNotEqual(self.post(root+"/cancel",json={"actor_phone":"123","reason":"test"}).status_code,200)
+
+    def test_admin_endpoints_require_signed_admin_identity(self):
+        import hashlib
+        import hmac
+        import json
+        import time
+        from urllib.parse import urlencode
+
+        def init_data(user_id):
+            pairs={"auth_date":str(int(time.time())),"user":json.dumps({"id":user_id})}
+            check="\n".join(f"{key}={value}" for key,value in sorted(pairs.items()))
+            key=hmac.new(b"WebAppData",b"test-token",hashlib.sha256).digest()
+            pairs["hash"]=hmac.new(key,check.encode(),hashlib.sha256).hexdigest()
+            return urlencode(pairs)
+
+        with patch.dict("os.environ",{"TELEGRAM_BOT_TOKEN":"test-token","ADMIN_TELEGRAM_IDS":"10"}):
+            self.assertEqual(self.client.get("/api/admin/analytics").status_code,401)
+            self.assertEqual(self.client.get("/api/support/tickets").status_code,401)
+            self.assertEqual(self.client.get("/api/admin/analytics",headers={"X-Telegram-Init-Data":init_data(11)}).status_code,403)
+            self.assertEqual(self.client.get("/api/admin/analytics",headers={"X-Telegram-Init-Data":init_data(10)}).status_code,200)
+
+    def test_rest_identity_boundary(self):
+        self.assertEqual(self.client.get("/api/orders?phone=123&role=client").status_code,401)
+        self.assertEqual(self.client.get("/api/orders?phone=123&role=client",headers=auth_headers(2)).status_code,403)
+        self.assertEqual(self.client.get("/api/bookings",headers=auth_headers(1)).status_code,403)
+        self.assertEqual(self.client.get("/api/bookings?client_phone=123&driver_phone=456",headers=auth_headers(1)).status_code,403)
+        self.assertEqual(self.client.get("/api/ads",headers=auth_headers(99)).status_code,403)
+        self.assertEqual(self.client.post("/api/orders",json={"client_phone":"123"},headers=auth_headers(2)).status_code,403)
+        self.assertEqual(self.client.post("/api/notifications/push",json={"user_phone":"123","title":"x"},headers=auth_headers(2)).status_code,403)
+        self.assertEqual(self.client.get("/api/bookings/reminders",headers=auth_headers(2)).status_code,403)
+        self.assertEqual(self.client.get("/api/orders?role=client&phone=123",headers=auth_headers(1)).status_code,200)
+
+    def test_binding_approval_and_no_self_claim(self):
+        phone="+998901234567"
+        self.assertEqual(self.client.post("/api/account/request",json={"phone":phone,"driver_requested":True},headers=auth_headers(90)).status_code,200)
+        payload={"telegram_id":"90","phone":phone,"driver_allowed":True}
+        self.assertEqual(self.client.post("/api/admin/accounts/approve",json=payload,headers=auth_headers(90)).status_code,403)
+        self.assertEqual(self.client.post("/api/admin/accounts/approve",json=payload,headers=auth_headers(10)).status_code,200)
+        self.assertEqual(smart.binding("90")["phone"],phone)
+        self.assertEqual(self.client.post("/api/admin/accounts/approve",json={**payload,"telegram_id":"91","phone":"998 90 123 45 67"},headers=auth_headers(10)).status_code,409)
+        self.assertEqual(self.client.get("/api/ads",headers=auth_headers(90)).status_code,200)
+
+    def test_smart_ride_privacy_pin_gps_alert_notifications(self):
+        data={"client_phone":"123","from":"A","to":"B","ride_time":"2030-01-01T10:00","people_count":1,
+              "service_kind":"family","service_details":"private recipient", "recipient_consent":True,"note":"private"}
+        created=self.client.post("/api/orders",json=data,headers=auth_headers(1))
+        self.assertEqual(created.status_code,200)
+        oid=created.json["order"]["id"]
+        root="/api/orders/"+oid
+        ride="/api/smart/rides/"+oid
+        pending=self.client.get("/api/orders?role=driver&phone=456",headers=auth_headers(2)).json[0]
+        self.assertEqual(pending["client_phone"],"")
+        self.assertEqual(pending["note"],"")
+        self.assertEqual(pending["service_kind"],"family")
+        self.assertEqual(self.client.get(ride,headers=auth_headers(2)).status_code,403)
+        self.post(root+"/respond",json={"driver_phone":"456","action":"accept","offer_price":"25000"})
+        self.assertEqual(self.client.get(ride,headers=auth_headers(2)).json["ride"]["details"],"")
+        self.post(root+"/offer",json={"client_phone":"123","accept":True})
+        p=self.client.get(ride,headers=auth_headers(1)).json["ride"]
+        d=self.client.get(ride,headers=auth_headers(2)).json["ride"]
+        self.assertNotIn("pin",d)
+        self.assertEqual(d["details"],"private recipient")
+        self.assertEqual(self.client.get(ride,headers=auth_headers(3)).status_code,403)
+        self.assertEqual(self.post(root+"/status",json={"actor_phone":"456","status":"on_the_way","pin":"wrong"}).status_code,409)
+        coords={"consent":True,"lat":39.7,"lng":66.8,"accuracy":20}
+        self.assertEqual(self.client.post(ride+"/location",json=coords,headers=auth_headers(3)).status_code,403)
+        self.assertEqual(self.client.post(ride+"/location",json={**coords,"consent":False},headers=auth_headers(2)).status_code,400)
+        self.assertEqual(self.client.post(ride+"/location",json=coords,headers=auth_headers(2)).status_code,200)
+        self.assertEqual(self.client.get(ride,headers=auth_headers(1)).json["ride"]["location"]["lat"],39.7)
+        self.assertEqual(self.client.post(ride+"/location",json={"stop":True},headers=auth_headers(2)).status_code,200)
+        self.assertIsNone(self.client.get(ride,headers=auth_headers(1)).json["ride"]["location"])
+        self.assertEqual(self.post(root+"/status",json={"actor_phone":"456","status":"on_the_way","pin":p["pin"]}).status_code,200)
+        self.assertEqual(self.client.post(ride+"/alert",json={"message":"test alert"},headers=auth_headers(1)).status_code,200)
+        self.assertEqual(self.client.post(ride+"/alert",json={"message":"duplicate"},headers=auth_headers(1)).status_code,409)
+        self.assertEqual(self.client.get("/api/admin/safety",headers=auth_headers(3)).status_code,403)
+        alerts=self.client.get("/api/admin/safety",headers=auth_headers(10)).json["alerts"]
+        self.assertEqual(len(alerts),1)
+        self.assertEqual(self.client.post("/api/admin/safety/"+alerts[0]["id"],headers=auth_headers(10)).status_code,200)
+        self.assertTrue(self.client.get("/api/notifications?user_phone=456",headers=auth_headers(2)).json["notifications"])
+        self.assertEqual(self.client.post("/api/notifications/read",headers=auth_headers(2)).status_code,200)
+        self.assertTrue(all(n["read"] for n in self.client.get("/api/notifications?user_phone=456",headers=auth_headers(2)).json["notifications"]))
+        self.assertEqual(self.post(root+"/status",json={"actor_phone":"456","status":"done"}).status_code,200)
+        self.assertEqual(self.client.post(ride+"/location",json=coords,headers=auth_headers(2)).status_code,403)
+
+    def test_pin_brute_force_lock_and_owner_reset(self):
+        oid=self.submit(1).json["order"]["id"]
+        root="/api/orders/"+oid
+        self.post(root+"/respond",json={"driver_phone":"456","action":"accept","offer_price":"25000"})
+        self.post(root+"/offer",json={"client_phone":"123","accept":True})
+        correct=smart.ride_data(oid,"123")["pin"]
+        for _ in range(5):
+            self.assertEqual(self.post(root+"/status",json={"actor_phone":"456","status":"on_the_way","pin":"wrong"}).json["error"],"invalid_pin")
+        self.assertEqual(self.post(root+"/status",json={"actor_phone":"456","status":"on_the_way","pin":correct}).json["error"],"pin_locked")
+        reset="/api/smart/rides/"+oid+"/pin/reset"
+        self.assertEqual(self.client.post(reset,headers=auth_headers(2)).status_code,403)
+        self.assertEqual(self.client.post(reset,headers=auth_headers(1)).status_code,200)
+        new=smart.ride_data(oid,"123")["pin"]
+        self.assertEqual(self.post(root+"/status",json={"actor_phone":"456","status":"on_the_way","pin":new}).status_code,200)
