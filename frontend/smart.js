@@ -1,0 +1,297 @@
+/* SMART — authenticated requests and opt-in, ride-scoped controls. */
+async function apiFetch(url,options={}){
+  const headers=new Headers(options.headers);
+  const initData=window.Telegram?.WebApp?.initData || "";
+  if(initData)headers.set("X-Telegram-Init-Data",initData);
+  const response=await fetch(url,{...options,headers,cache:"no-store"});
+  if(response.status===401 && !url.endsWith("/api/auth/telegram")){
+    TG_AUTH=null;
+    currentAds=null;
+    const opened=document.querySelector(".sheet-wrap.open");
+    if(opened)closeSheet(opened.id);
+    checkAdmin();
+    if(ws){try{ws.close();}catch{}}
+    showScreen("screen-auth");
+    qs("authMessage").textContent="Sessiya tugagan. Telegram ilovasini qayta oching.";
+  }
+  return response;
+}
+let authBusy=false;
+async function startAuthenticatedApp(){
+  if(authBusy)return;
+  authBusy=true;
+  showScreen("screen-auth");
+  qs("bindingForm").hidden=true;
+  qs("authReturn").hidden=true;
+  qs("authMessage").textContent="Hisob tekshirilmoqda…";
+  try{
+    const ok=await verifyTelegramAuth();
+    if(!ok){qs("authMessage").textContent="Telegram orqali ilovani oching yoki internet va bot sozlamalarini tekshiring.";return;}
+    const account=TG_AUTH.binding;
+    if(!account){
+      qs("bindingForm").hidden=false;
+      qs("authMessage").textContent="Telefon raqamingizni admin tasdiqlashi kerak.";
+      return;
+    }
+    // Never attach another account's local profile or cached feed to this identity.
+    try{
+      localStorage.removeItem(FEED_CACHE_KEY);
+      let old=JSON.parse(localStorage.getItem("profile")||"null");
+      if(old && old.phone===account.phone && (!old.telegram_id || String(old.telegram_id)===String(TG_AUTH.telegram_id))){
+        old.telegram_id=String(TG_AUTH.telegram_id);
+        if(!account.driver_allowed && old.role==="driver")old.role="client";
+        localStorage.setItem("profile",JSON.stringify(old));
+        localStorage.setItem("role",old.role);
+      }else if(old){
+        localStorage.removeItem("profile");
+        localStorage.removeItem("role");
+        localStorage.removeItem("geo");
+      }
+    }catch{}
+    currentAds=null;
+    qs("p-phone").value=account.phone;
+    qs("p-phone").readOnly=true;
+    qs("ep-phone").readOnly=true;
+    const fullName=[TG_AUTH.first_name,TG_AUTH.last_name].filter(Boolean).join(" ");
+    if(fullName)qs("p-name").value=fullName;
+    updateHeroName();
+    if(getProfile())await nav("home");
+    else showScreen("screen-role");
+    checkAdmin();
+  }finally{authBusy=false;}
+}
+async function requestBinding(){
+  const button=qs("bindingSubmit");
+  if(button.disabled)return;
+  button.disabled=true;
+  try{
+    const r=await apiFetch(API+"/api/account/request",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({phone:qs("bindingPhone").value.trim(),driver_requested:qs("bindingDriver").checked})});
+    if(!r.ok)throw Error();
+    toast("So‘rov yuborildi. Admin tekshiruvini kuting.");
+    qs("authMessage").textContent="So‘rov saqlandi. Tasdiqlangach qayta tekshiring.";
+  }catch{toast("So‘rov yuborilmadi. Raqamni tekshiring.",true);}
+  finally{button.disabled=false;}
+}
+function resetService(){
+  qs("serviceKind").value="ride";
+  qs("serviceDetails").value="";
+  qs("recipientConsent").checked=false;
+  qs("serviceExtra").hidden=true;
+}
+async function searchSmartMatch(){
+  const host=qs("matchResults");
+  const q=new URLSearchParams({from:qs("matchFrom").value,to:qs("matchTo").value,seats:qs("matchSeats").value,max_price:qs("matchPrice").value||"1000000000"});
+  host.textContent="Qidirilmoqda…";
+  try{
+    const r=await apiFetch(API+"/api/smart/match?"+q);
+    const j=await r.json();
+    if(!r.ok)throw Error();
+    host.replaceChildren();
+    for(const ad of j.ads){
+      const card=document.createElement("button");
+      card.className="btn full radar-match";
+      card.textContent=ad.from+" → "+ad.to+" · "+moneyPretty(ad.price)+" so‘m · "+ad.seats+" joy";
+      card.onclick=()=>openAdDetail(ad);
+      host.append(card);
+    }
+    if(!j.ads.length)host.textContent="Mos e’lon topilmadi";
+  }catch{host.textContent="Qidiruv amalga oshmadi. Manzil va qiymatlarni tekshiring.";}
+}
+let smartOrder=null,smartIsDriver=false,smartPoll=null,smartMap=null,smartMarker=null;
+let gpsWatch=null,gpsEpoch=0,gpsLast=0,locationQueue=Promise.resolve();
+async function openSmartRide(id,isDriver){
+  if(smartOrder!==id)await stopSmartGPS();
+  smartOrder=id;
+  smartIsDriver=!!isDriver;
+  qs("smartStatus").textContent="Yuklanmoqda…";
+  qs("smartPin").replaceChildren();
+  qs("smartDetails").textContent="";
+  qs("smartGps").hidden=true;
+  qs("smartSOS").hidden=true;
+  qs("sosMessage").value="";
+  openSheet("smartRideSheet");
+  clearInterval(smartPoll);
+  await refreshSmartRide(true);
+  smartPoll=setInterval(()=>refreshSmartRide(false),5000);
+}
+function renderLocation(loc){
+  const label=qs("gpsMessage"),mapBox=qs("smartMap");
+  if(!loc){
+    label.textContent=gpsWatch!==null?"Joylashuv olinmoqda yoki ulanish kutilmoqda…":"Haydovchi joylashuvi ulashilmagan yoki eskirgan";
+    mapBox.hidden=true;
+    if(smartMarker){smartMarker.remove();smartMarker=null;}
+    return;
+  }
+  label.textContent="Oxirgi GPS: "+new Date(loc.updated_at*1000).toLocaleTimeString()+" · ±"+Math.round(loc.accuracy)+" m";
+  if(!window.L){label.textContent+=" · "+loc.lat.toFixed(5)+", "+loc.lng.toFixed(5);return;}
+  mapBox.hidden=false;
+  try{
+    if(!smartMap){
+      smartMap=L.map(mapBox,{zoomControl:true}).setView([loc.lat,loc.lng],15);
+      L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{attribution:"© OpenStreetMap contributors",maxZoom:19}).addTo(smartMap);
+    }
+    smartMap.invalidateSize();
+    if(smartMarker)smartMarker.setLatLng([loc.lat,loc.lng]);
+    else smartMarker=L.marker([loc.lat,loc.lng]).addTo(smartMap);
+    smartMap.setView([loc.lat,loc.lng],smartMap.getZoom());
+  }catch{mapBox.hidden=true;label.textContent+=" · "+loc.lat.toFixed(5)+", "+loc.lng.toFixed(5);}
+}
+async function refreshSmartRide(initial){
+  if(!qs("smartRideSheet").classList.contains("open"))return;
+  const id=smartOrder;
+  try{
+    const r=await apiFetch(API+"/api/smart/rides/"+encodeURIComponent(id));
+    const j=await r.json();
+    if(id!==smartOrder || !qs("smartRideSheet").classList.contains("open"))return;
+    if(!r.ok)throw Error();
+    const ride=j.ride;
+    const active=["accepted","on_the_way"].includes(ride.status);
+    qs("smartStatus").textContent=orderStatusLabel(ride.status)+" · "+({ride:"Oddiy safar",family:"Yaqinim uchun",delivery:"Posilka"}[ride.kind]||"Safar");
+    qs("smartDetails").textContent=ride.details||"";
+    qs("smartGps").hidden=!active;
+    qs("smartSOS").hidden=!active;
+    qs("gpsToggle").hidden=!smartIsDriver||!active;
+    if(!active)await stopSmartGPS();
+    renderLocation(ride.location);
+    const pinHost=qs("smartPin");
+    if(initial || pinHost.dataset.status!==ride.status || (ride.pin_locked && pinHost.dataset.locked!=="true")){
+      pinHost.dataset.status=ride.status;
+      pinHost.dataset.locked=String(ride.pin_locked);
+      pinHost.replaceChildren();
+      if(ride.pin_locked && ride.status==="accepted"){
+        pinHost.textContent="PIN bloklangan.";
+        if(!smartIsDriver && ride.pin){
+          const reset=document.createElement("button");reset.className="btn full";reset.textContent="Yangi PIN yaratish";
+          reset.onclick=async()=>{const r=await apiFetch(API+"/api/smart/rides/"+encodeURIComponent(id)+"/pin/reset",{method:"POST"});if(r.ok)refreshSmartRide(true);else toast("PIN yangilanmadi",true);};
+          pinHost.append(reset);
+        }
+      }
+      else if(ride.pin){
+        const code=document.createElement("div");
+        code.className="ride-pin";code.textContent=ride.pin;
+        const hint=document.createElement("p");hint.className="hint";hint.textContent="Safar boshlanganda haydovchiga ayting.";
+        pinHost.append(code,hint);
+      }else if(smartIsDriver && ride.status==="accepted"){
+        const input=document.createElement("input");input.id="startPin";input.inputMode="numeric";input.maxLength=6;input.placeholder="6 xonali PIN";input.hidden=!ride.pin_required;
+        input.setAttribute("aria-label","Safar PIN kodi");
+        const start=document.createElement("button");start.className="btn primary full";start.textContent="Safarni boshlash";
+        start.onclick=async()=>{
+          start.disabled=true;
+          try{if(await setOrderStatus(id,"on_the_way",input.value))await refreshSmartRide(true);}
+          finally{start.disabled=false;}
+        };
+        pinHost.append(input,start);
+      }
+    }
+  }catch{if(id===smartOrder){qs("smartStatus").textContent="Safar ma’lumoti yuklanmadi";renderLocation(null);}}
+}
+async function toggleSmartGPS(){
+  if(gpsWatch!==null)return stopSmartGPS();
+  if(!smartOrder || !smartIsDriver || !navigator.geolocation)return toast("GPS mavjud emas",true);
+  const id=smartOrder,epoch=++gpsEpoch;
+  gpsLast=0;
+  qs("gpsToggle").textContent="GPS ulashishni to‘xtatish";
+  gpsWatch=navigator.geolocation.watchPosition(pos=>{
+    if(epoch!==gpsEpoch || Date.now()-gpsLast<5000)return;
+    gpsLast=Date.now();
+    locationQueue=locationQueue.catch(()=>{}).then(async()=>{
+      if(epoch!==gpsEpoch)return;
+      const r=await apiFetch(API+"/api/smart/rides/"+encodeURIComponent(id)+"/location",{
+        method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({consent:true,lat:pos.coords.latitude,lng:pos.coords.longitude,accuracy:pos.coords.accuracy})});
+      if(!r.ok)throw Error();
+    }).catch(()=>{toast("GPS yuborilmadi",true);});
+  },()=>{toast("GPS ruxsati berilmadi yoki signal yo‘q",true);stopSmartGPS();},{enableHighAccuracy:true,maximumAge:0,timeout:15000});
+}
+async function stopSmartGPS(){
+  const id=smartOrder;
+  if(gpsWatch===null)return;
+  navigator.geolocation.clearWatch(gpsWatch);gpsWatch=null;++gpsEpoch;
+  qs("gpsToggle").textContent="Joylashuvni ulashish";
+  // Queue stop behind an in-flight fix so an old response cannot revive sharing.
+  locationQueue=locationQueue.catch(()=>{}).then(()=>apiFetch(API+"/api/smart/rides/"+encodeURIComponent(id)+"/location",{
+    method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({stop:true})})).catch(()=>{});
+  await locationQueue;
+}
+async function sendSafetyAlert(){
+  const message=qs("sosMessage").value.trim();
+  if(!message)return toast("Yordam xabarini kiriting",true);
+  try{
+    const r=await apiFetch(API+"/api/smart/rides/"+encodeURIComponent(smartOrder)+"/alert",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({message})});
+    if(!r.ok)throw Error();
+    qs("sosMessage").value="";
+    toast("Xavfsizlik xabari serverga saqlandi");
+  }catch{toast("Xabar saqlanmadi yoki yaqinda yuborilgan",true);}
+}
+async function loadSmartAdmin(){
+  const binds=qs("adminBindings"),alerts=qs("adminSafety");
+  binds.textContent="Hisob so‘rovlari yuklanmoqda…";alerts.textContent="Xavfsizlik xabarlari yuklanmoqda…";
+  try{
+    const [b,a]=await Promise.all([adminFetch(API+"/api/admin/accounts"),adminFetch(API+"/api/admin/safety")]);
+    if(!b.ok||!a.ok)throw Error();
+    const bj=await b.json(),aj=await a.json();
+    binds.replaceChildren();alerts.replaceChildren();
+    for(const item of bj.requests){
+      const row=document.createElement("div");row.className="card";
+      const text=document.createElement("div");text.textContent="Telegram ID "+item.telegram_id+" · "+item.phone+(item.driver_requested?" · Haydovchi":"");
+      const select=document.createElement("select");for(const [v,t] of [["client","Yo‘lovchi"],["driver","Haydovchi"]]){const o=document.createElement("option");o.value=v;o.textContent=t;select.append(o);}
+      const check=document.createElement("label");check.className="seat-enable";
+      const checkbox=document.createElement("input");checkbox.type="checkbox";check.append(checkbox," Telefon egaligini va tanlangan rolni tekshirdim");
+      const approve=document.createElement("button");approve.className="btn primary full";approve.textContent="Tasdiqlash";approve.disabled=true;checkbox.onchange=()=>approve.disabled=!checkbox.checked;
+      approve.onclick=async()=>{approve.disabled=true;const r=await adminFetch(API+"/api/admin/accounts/approve",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({telegram_id:item.telegram_id,phone:item.phone,driver_allowed:select.value==="driver"})});toast(r.ok?"Hisob tasdiqlandi":"Hisob bog‘lanmadi",!r.ok);loadSmartAdmin();};
+      row.append(text,select,check,approve);binds.append(row);
+    }
+    if(!bj.requests.length)binds.textContent="Yangi hisob so‘rovlari yo‘q";
+    for(const item of aj.alerts){
+      const row=document.createElement("div");row.className="card";
+      const text=document.createElement("div");text.textContent=item.actor_phone+" · "+item.message+" · "+new Date(item.created_at*1000).toLocaleString();
+      row.append(text);
+      if(item.acknowledged_at)row.append("Ko‘rib chiqilgan");
+      else{
+        const ack=document.createElement("button");ack.className="btn full";ack.textContent="Ko‘rib chiqdim";
+        ack.onclick=async()=>{const r=await adminFetch(API+"/api/admin/safety/"+encodeURIComponent(item.id),{method:"POST"});if(r.ok)loadSmartAdmin();else toast("Holat yangilanmadi",true);};
+        row.append(ack);
+      }
+      alerts.append(row);
+    }
+    if(!aj.alerts.length)alerts.textContent="Xavfsizlik xabarlari yo‘q";
+  }catch{binds.textContent="Admin ma’lumotlari yuklanmadi";alerts.textContent="";}
+}
+function initSmart(){
+  qs("serviceKind").onchange=()=>{qs("serviceExtra").hidden=qs("serviceKind").value==="ride";};
+  const close=window.closeSheet;window.closeSheet=id=>{
+    if(id==="smartRideSheet"){clearInterval(smartPoll);stopSmartGPS();}
+    close(id);
+  };
+  const open=window.openSheet;window.openSheet=id=>{
+    if(id!=="smartRideSheet" && qs("smartRideSheet").classList.contains("open")){clearInterval(smartPoll);stopSmartGPS();}
+    open(id);
+  };
+  document.addEventListener("visibilitychange",()=>{if(document.hidden)stopSmartGPS();});
+  setInterval(async()=>{
+    const p=getProfile();
+    if(!p || document.hidden || !navigator.onLine || document.body.dataset.screen!=="screen-home")return;
+    try{
+      const r=await apiFetch(API+"/api/orders?role="+encodeURIComponent(p.role)+"&phone="+encodeURIComponent(p.phone));
+      if(r.ok){const rows=await r.json();if(getProfile()?.phone===p.phone&&Array.isArray(rows))updateTripIsland(rows,p);}
+      const n=await apiFetch(API+"/api/notifications?user_phone="+encodeURIComponent(p.phone));
+      if(n.ok&&getProfile()?.phone===p.phone){
+        const data=await n.json(), unread=(data.notifications||[]).filter(x=>!x.read).length;
+        const button=document.querySelector(".quick[onclick*=notificationsList]");
+        if(button){button.dataset.unread=String(unread);button.classList.toggle("has-unread",unread>0);}
+      }
+    }catch{}
+  },15000);
+}
+
+function requestDriverApproval(){
+  if(!TG_AUTH?.binding)return startAuthenticatedApp();
+  if(TG_AUTH.binding.driver_allowed)return toast("Haydovchi ruxsati mavjud");
+  showScreen("screen-auth");
+  qs("bindingForm").hidden=false;
+  qs("authReturn").hidden=false;
+  qs("bindingPhone").value=TG_AUTH.binding.phone;
+  qs("bindingPhone").readOnly=true;
+  qs("bindingDriver").checked=true;
+  qs("authMessage").textContent="Haydovchi roliga ruxsat olish uchun admin tekshiruvi kerak.";
+}

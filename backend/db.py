@@ -321,6 +321,8 @@ def init_db() -> None:
             cur.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
     conn.commit()
     conn.close()
+    import smart
+    smart.init()
 
 
 # ---------------- ADS ----------------
@@ -773,6 +775,10 @@ def create_order(data: Dict[str, Any]) -> Dict[str, Any]:
       now,
       now
     ))
+    if data.get("smart_kind"):
+        import secrets
+        cur.execute("INSERT INTO smart_rides VALUES(?,?,?,?,0)",
+                    (order_id,data["smart_kind"],data.get("smart_details",""),f"{secrets.randbelow(1000000):06d}"))
     if data.get("desired_price"):
         cur.execute("UPDATE ride_orders SET desired_price=? WHERE id=?", (str(data["desired_price"]), order_id))
     cur.execute("INSERT INTO order_events (order_id, event_type, actor_phone, payload, created_at) VALUES (?,?,?,?,?)",
@@ -840,6 +846,8 @@ def change_order(order_id, where, args, updates, values, event, actor, payload="
     conn = get_conn()
     try:
         with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            before=conn.execute("SELECT client_phone,driver_phone FROM ride_orders WHERE id=?", (order_id,)).fetchone()
             cur = conn.execute(
                 f"UPDATE ride_orders SET {updates}, updated_at=? WHERE id=? AND ({where})",
                 (*values, now_ts(), order_id, *args))
@@ -848,6 +856,14 @@ def change_order(order_id, where, args, updates, values, event, actor, payload="
             conn.execute(
                 "INSERT INTO order_events (order_id,event_type,actor_phone,payload,created_at) VALUES (?,?,?,?,?)",
                 (order_id,event,actor,payload,now_ts()))
+            if event in ("offered","accepted","offer_declined","done","canceled"):
+                import smart
+                after=conn.execute("SELECT client_phone,driver_phone FROM ride_orders WHERE id=?", (order_id,)).fetchone()
+                other=after["client_phone"] if actor!=after["client_phone"] else (after["driver_phone"] or before["driver_phone"])
+                titles={"offered":"Narx taklifi","accepted":"Safar tasdiqlandi","offer_declined":"Taklif rad etildi","done":"Safar yakunlandi","canceled":"Safar bekor qilindi"}
+                smart.notify(conn,other,titles[event],"Safarlarim bo‘limini tekshiring.")
+            if event in ("done","canceled"):
+                conn.execute("DELETE FROM ride_locations WHERE order_id=?", (order_id,))
     finally:
         conn.close()
     return get_order(order_id)

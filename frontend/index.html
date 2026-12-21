@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#0b0d12" />
   <meta name="format-detection" content="telephone=no" />
-  <title>Ingichka Taksi PRO</title>
+  <title>Ingichka Taksi SMART</title>
 
   <!-- Telegram Mini App SDK -->
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
@@ -130,7 +130,7 @@
       <div class="brand">
         <div class="logo-mark"><svg class="i"><use href="#i-car"/></svg></div>
         <div class="brand-titles">
-          <div class="brand-title">Ingichka Taksi <span class="pro-label">PRO</span></div>
+          <div class="brand-title">Ingichka Taksi <span class="pro-label">SMART</span></div>
           <div class="brand-sub"><span class="live-dot"></span>Onlayn xizmat</div>
         </div>
       </div>
@@ -145,6 +145,21 @@
     <main class="screens">
 
       <!-- SCREEN: ROLE -->
+      <section id="screen-auth" class="screen">
+        <div class="panel auth-card"><div class="logo-mark"><svg class="i"><use href="#i-shield"/></svg></div>
+          <h1>Hisobni tasdiqlash</h1>
+          <p id="authMessage">Telegram orqali kirish talab qilinadi.</p>
+          <div id="bindingForm" hidden>
+            <label class="field"><span>Telefon raqami</span><input id="bindingPhone" type="tel" placeholder="+998..." autocomplete="tel"></label>
+            <label class="seat-enable"><input type="checkbox" id="bindingDriver"> Haydovchi sifatida ham ishlamoqchiman</label>
+            <button class="btn primary full" id="bindingSubmit" onclick="requestBinding()">Tasdiqlash so‘rovi</button>
+            <p class="hint">Admin telefon egaligini tekshirgach hisob faollashadi.</p>
+          </div>
+          <button class="btn full" onclick="startAuthenticatedApp()">Qayta tekshirish</button>
+          <button id="authReturn" class="btn full" onclick="nav('home')" hidden>Ilovaga qaytish</button>
+          <button class="btn full admin-only" onclick="nav('admin')" hidden>Admin panel</button>
+        </div>
+      </section>
       <section id="screen-role" class="screen">
         <div class="onboard">
           <div class="onboard-hero">
@@ -264,6 +279,7 @@
         </div>
 
         <div id="tripIsland" class="trip-island" hidden></div>
+        <button class="smart-match-tile" onclick="openSheet('matchSheet')"><span class="q-ico teal"><svg class="i"><use href="#i-route"/></svg></span><span><b>Smart Match</b><small>Manzil, joy va narx bo‘yicha</small></span><svg class="i"><use href="#i-chev-r"/></svg></button>
         <div class="pro-tools">
           <button class="pro-tile" onclick="openSheet('placesSheet')"><svg class="i"><use href="#i-pin"/></svg><span>Manzillarim<small>Uy va ish</small></span></button>
           <button class="pro-tile" onclick="openSheet('radarSheet')"><svg class="i"><use href="#i-search"/></svg><span>Narx radari<small>Yo‘nalishni kuzatish</small></span></button>
@@ -434,6 +450,9 @@
           <button class="icon-btn" onclick="adminRefresh()" aria-label="Yangilash"><svg class="i"><use href="#i-refresh"/></svg></button>
         </div>
 
+        <div class="panel smart-admin"><div class="panel-head"><h2 class="section-title">Hisoblar va xavfsizlik</h2><button class="icon-btn" onclick="loadSmartAdmin()" aria-label="Yangilash"><svg class="i"><use href="#i-refresh"/></svg></button></div>
+          <div id="adminBindings"></div><div id="adminSafety"></div>
+        </div>
         <div class="panel">
           <div class="panel-head"><div class="strong">Statistika</div></div>
           <div class="admin-stats" id="adminStats">—</div>
@@ -540,7 +559,7 @@
   <!-- ============== SHEETS ============== -->
 
   <!-- CREATE AD -->
-<div id="placesSheet" class="sheet-wrap" onclick="sheetOutside(event,'placesSheet')"><div class="bottom-sheet"><div class="sheet-grip"></div><div class="sheet-head"><div class="sheet-head-title">Saqlangan manzillar</div><button class="icon-btn" onclick="closeSheet('placesSheet')" aria-label="Yopish"><svg class="i"><use href="#i-x"/></svg></button></div><div class="sheet-body form-grid"><label class="field"><span>Uy</span><input id="savedHome" placeholder="Ingichka"></label><label class="field"><span>Ish</span><input id="savedWork" placeholder="Kattaqo‘rg‘on"></label><button class="btn primary" onclick="savePlaces()">Saqlash</button><button class="btn" onclick="usePlaces(false)">Uy → Ish</button><button class="btn" onclick="usePlaces(true)">Ish → Uy</button><p class="hint">Faqat shu qurilmada saqlanadi.</p></div></div></div><div id="radarSheet" class="sheet-wrap" onclick="sheetOutside(event,'radarSheet')"><div class="bottom-sheet"><div class="sheet-grip"></div><div class="sheet-head"><div class="sheet-head-title">Narx radari</div><button class="icon-btn" onclick="closeSheet('radarSheet')" aria-label="Yopish"><svg class="i"><use href="#i-x"/></svg></button></div><div class="sheet-body form-grid"><label class="field"><span>Qayerdan</span><input id="radarFrom"></label><label class="field"><span>Qayerga</span><input id="radarTo"></label><label class="field"><span>Maksimal narx</span><input type="number" min="1" id="radarPrice"></label><button class="btn primary" onclick="saveRadar()">Kuzatish</button><button class="btn" onclick="clearRadar()">Kuzatishni to‘xtatish</button><div id="radarResults"></div><p class="hint">Ilova ochiq bo‘lganda, e’lonlar yangilanganda ishlaydi.</p></div></div></div>  <div id="detailSheet" class="sheet-wrap" onclick="sheetOutside(event,'detailSheet')">
+<div id="placesSheet" class="sheet-wrap" onclick="sheetOutside(event,'placesSheet')"><div class="bottom-sheet"><div class="sheet-grip"></div><div class="sheet-head"><div class="sheet-head-title">Saqlangan manzillar</div><button class="icon-btn" onclick="closeSheet('placesSheet')" aria-label="Yopish"><svg class="i"><use href="#i-x"/></svg></button></div><div class="sheet-body form-grid"><label class="field"><span>Uy</span><input id="savedHome" placeholder="Ingichka"></label><label class="field"><span>Ish</span><input id="savedWork" placeholder="Kattaqo‘rg‘on"></label><button class="btn primary" onclick="savePlaces()">Saqlash</button><button class="btn" onclick="usePlaces(false)">Uy → Ish</button><button class="btn" onclick="usePlaces(true)">Ish → Uy</button><p class="hint">Faqat shu qurilmada saqlanadi.</p></div></div></div><div id="radarSheet" class="sheet-wrap" onclick="sheetOutside(event,'radarSheet')"><div class="bottom-sheet"><div class="sheet-grip"></div><div class="sheet-head"><div class="sheet-head-title">Narx radari</div><button class="icon-btn" onclick="closeSheet('radarSheet')" aria-label="Yopish"><svg class="i"><use href="#i-x"/></svg></button></div><div class="sheet-body form-grid"><label class="field"><span>Qayerdan</span><input id="radarFrom"></label><label class="field"><span>Qayerga</span><input id="radarTo"></label><label class="field"><span>Maksimal narx</span><input type="number" min="1" id="radarPrice"></label><button class="btn primary" onclick="saveRadar()">Kuzatish</button><button class="btn" onclick="clearRadar()">Kuzatishni to‘xtatish</button><div id="radarResults"></div><p class="hint">Ilova ochiq bo‘lganda, e’lonlar yangilanganda ishlaydi.</p></div></div></div><div id="matchSheet" class="sheet-wrap" onclick="sheetOutside(event,'matchSheet')"><div class="bottom-sheet"><div class="sheet-grip"></div><div class="sheet-head"><div class="sheet-head-title">Smart Match</div><button class="icon-btn" onclick="closeSheet('matchSheet')" aria-label="Yopish"><svg class="i"><use href="#i-x"/></svg></button></div><div class="sheet-body form-grid"><label class="field"><span>Qayerdan</span><input id="matchFrom"></label><label class="field"><span>Qayerga</span><input id="matchTo"></label><div class="row2"><label class="field"><span>Joy</span><input id="matchSeats" type="number" value="1" min="1" max="6"></label><label class="field"><span>Maks. narx</span><input id="matchPrice" type="number" min="1" placeholder="25000"></label></div><button class="btn primary full" onclick="searchSmartMatch()">Mos e’lonlarni topish</button><div id="matchResults"></div></div></div></div><div id="smartRideSheet" class="sheet-wrap" onclick="sheetOutside(event,'smartRideSheet')"><div class="bottom-sheet"><div class="sheet-grip"></div><div class="sheet-head"><div class="sheet-head-title">Safar markazi</div><button class="icon-btn" onclick="closeSheet('smartRideSheet')" aria-label="Yopish"><svg class="i"><use href="#i-x"/></svg></button></div><div class="sheet-body form-grid"><div id="smartStatus" class="smart-status">Yuklanmoqda…</div><div id="smartDetails"></div><div id="smartPin"></div><div id="smartGps" class="gps-card" hidden><div id="gpsMessage">Joylashuv ulashilmagan</div><div id="smartMap" hidden></div><button class="btn full" id="gpsToggle" onclick="toggleSmartGPS()" hidden>Joylashuvni ulashish</button><p class="hint">Faqat shu safar ishtirokchilariga. Ilova yopilganda uzatilmaydi.</p></div><div id="smartSOS" hidden><label class="field"><span>Yordam xabari</span><textarea maxlength="500" id="sosMessage" placeholder="Nima bo‘ldi?"></textarea></label><button class="btn danger full" onclick="sendSafetyAlert()">Yordam so‘rovi</button><p class="hint">Bu ilova ichidagi xabar. Favqulodda vaziyatda mahalliy tezkor yordam xizmatiga bevosita qo‘ng‘iroq qiling. Admin xabarni darhol ko‘rishi kafolatlanmaydi.</p></div></div></div></div>  <div id="detailSheet" class="sheet-wrap" onclick="sheetOutside(event,'detailSheet')">
     <div class="bottom-sheet">
       <div class="sheet-grip"></div>
       <div class="sheet-head">
@@ -647,6 +666,9 @@
             <span class="row-ico green"><svg class="i"><use href="#i-pin"/></svg></span>
             <span class="row-text">Geolokatsiya</span>
             <svg class="i row-go"><use href="#i-chev-r"/></svg>
+          </button>
+          <button class="list-row" onclick="closeSheet('settingsSheet');requestDriverApproval()">
+            <span class="row-ico teal"><svg class="i"><use href="#i-shield"/></svg></span><span class="row-text">Haydovchi ruxsatini so‘rash</span><svg class="i row-go"><use href="#i-chev-r"/></svg>
           </button>
           <button class="list-row" onclick="selectRole(localStorage.getItem('role')==='driver'?'client':'driver'); closeSheet('settingsSheet');">
             <span class="row-ico accent"><svg class="i"><use href="#i-users"/></svg></span>
@@ -820,6 +842,8 @@
           <label class="field"><span>Vaqt</span><input id="ord-time" type="datetime-local" /></label>
           <label class="field"><span>Odam soni</span><input id="ord-people" type="number" min="1" step="1" value="1" inputmode="numeric" /></label>
         </div>
+        <label class="field"><span>Xizmat turi</span><select id="serviceKind"><option value="ride">Oddiy safar</option><option value="family">Yaqinim uchun</option><option value="delivery">Posilka</option></select></label>
+        <div id="serviceExtra" hidden><label class="field"><span>Qabul qiluvchi va kerakli ma’lumotlar</span><textarea id="serviceDetails" maxlength="500" rows="3"></textarea></label><label class="seat-enable"><input type="checkbox" id="recipientConsent"> Ma’lumot ulashishga qabul qiluvchi rozilik bergan</label><p class="hint">Ma’lumot faqat tasdiqlangan safar haydovchisiga ko‘rinadi.</p></div>
         <label class="field"><span>Taklif qilayotgan narxingiz (ixtiyoriy)</span><input id="ord-price" type="number" min="1" max="1000000000" step="1" placeholder="25000"></label><label class="field"><span>Izoh</span><input id="ord-note" placeholder="Bolali, yuk bor..." /></label>
         <button class="btn primary lg full" id="sendOrder" onclick="createOrder()"><svg class="i"><use href="#i-send"/></svg> Buyurtma yuborish</button>
       </div>
@@ -866,5 +890,6 @@
 
   <script defer src="./app.js"></script>
   <script defer src="./pro.js"></script>
+  <script defer src="./smart.js"></script>
 </body>
 </html>

@@ -11,11 +11,18 @@ from playwright.sync_api import sync_playwright
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 import db
+import json
+from test_auth_helpers import signed_data
+os.environ["TELEGRAM_BOT_TOKEN"]="test-token"
+os.environ["WS_AUTH_SECRET"]="x"*40
 
 with tempfile.TemporaryDirectory() as folder:
     db.DB_PATH = str(Path(folder) / "test.db")
     from app import app
     client = app.test_client()
+    with db.get_conn() as conn:
+        for uid,phone in [(1,"123"),(2,"456")]:
+            conn.execute("INSERT INTO account_bindings VALUES(?,?,?,?,?)",(str(uid),phone,phone,1,db.now_ts()))
     errors = []
     def route(r):
         from urllib.parse import urlsplit
@@ -25,7 +32,7 @@ with tempfile.TemporaryDirectory() as folder:
             return r.fulfill(path=str(path))
         if u.path.startswith("/api/"):
             response = client.open(u.path + ("?"+u.query if u.query else ""), method=r.request.method,
-                                   data=r.request.post_data, content_type="application/json")
+                                   data=r.request.post_data, content_type="application/json",headers={"X-Telegram-Init-Data":r.request.headers.get("x-telegram-init-data","")})
             return r.fulfill(status=response.status_code, body=response.get_data(),
                              headers={"content-type":"application/json","access-control-allow-origin":"*"})
         return r.abort()
@@ -36,11 +43,13 @@ with tempfile.TemporaryDirectory() as folder:
             args["executable_path"] = os.environ["CHROMIUM_PATH"]
         browser = pw.chromium.launch(**args)
         def page(role, phone):
-            p = browser.new_page(viewport={"width":375,"height":812}, service_workers="block")
+            p = browser.new_page(viewport={"width":375,"height":812}, service_workers="block",geolocation={"latitude":39.7,"longitude":66.8},permissions=["geolocation"])
             p.on("pageerror", lambda e: errors.append(str(e)))
             p.route("**/*",route)
-            p.add_init_script(f"localStorage.role='{role}';localStorage.profile=JSON.stringify({{name:'Test {role}',role:'{role}',phone:'{phone}'}});localStorage.sfx='0'")
-            p.goto("http://test.local/")
+            uid=1 if phone=="123" else 2
+            init=signed_data(uid)
+            p.add_init_script(f"window.Telegram={{WebApp:{{initData:{json.dumps(init)},initDataUnsafe:{{user:{{id:{uid}}}}},ready:()=>{{}},expand:()=>{{}}}}}};localStorage.role='{role}';localStorage.profile=JSON.stringify({{name:'Test {role}',role:'{role}',phone:'{phone}',telegram_id:'{uid}'}});localStorage.sfx='0'")
+            p.goto("https://test.local/")
             p.wait_for_timeout(1000)
             return p
         driver=page("driver","456")
@@ -72,6 +81,9 @@ with tempfile.TemporaryDirectory() as folder:
         passenger.click("#placesSheet button[onclick='usePlaces(false)']")
         passenger.click("#createOrderSheet .time-options button")
         passenger.fill("#ord-price","24000")
+        passenger.select_option("#serviceKind","family")
+        passenger.fill("#serviceDetails","Test recipient")
+        passenger.check("#recipientConsent")
         passenger.click("#sendOrder")
         passenger.wait_for_timeout(400)
         order=db.list_orders(phone="123",role="client")[0]
@@ -86,8 +98,29 @@ with tempfile.TemporaryDirectory() as folder:
         passenger.wait_for_timeout(300)
         assert db.get_order(order["id"])["status"]=="accepted"
         driver.evaluate("loadOrders()")
-        driver.click("#ordersList button[onclick*='on_the_way']")
+        passenger.evaluate("loadOrders()")
+        passenger.click("#ordersList .smart-hub")
+        passenger.locator(".ride-pin").wait_for()
+        pin=passenger.inner_text(".ride-pin")
+        driver.click("#ordersList .smart-hub")
+        driver.locator("#startPin").wait_for()
+        driver.fill("#startPin",pin)
+        driver.click("#smartPin button")
+        driver.wait_for_timeout(400)
+        assert db.get_order(order["id"])["status"]=="on_the_way"
+        driver.click("#gpsToggle")
+        driver.wait_for_timeout(1300)
+        import smart
+        assert smart.ride_data(order["id"],"123")["location"] is not None
+        passenger.evaluate("refreshSmartRide(false)")
+        assert "GPS" in passenger.inner_text("#gpsMessage")
+        passenger.fill("#sosMessage","Test safety message")
+        passenger.click("#smartSOS button")
+        passenger.wait_for_timeout(200)
+        driver.keyboard.press("Escape")
         driver.wait_for_timeout(300)
+        assert smart.ride_data(order["id"],"123")["location"] is None
+        passenger.keyboard.press("Escape")
         driver.click("#ordersList button[onclick*='done']")
         driver.wait_for_timeout(300)
         assert db.get_order(order["id"])["status"]=="done"
@@ -97,6 +130,13 @@ with tempfile.TemporaryDirectory() as folder:
         driver.fill("#driverExpense","10000")
         driver.locator("#driverExpense").press("Tab")
         assert "15 000" in driver.inner_text("#driverNet")
+        passenger.evaluate("openSheet('matchSheet')")
+        passenger.fill("#matchFrom","Ingichka")
+        passenger.fill("#matchTo","Samarqand")
+        passenger.fill("#matchPrice","30000")
+        passenger.click("#matchSheet button[onclick='searchSmartMatch()']")
+        passenger.wait_for_timeout(200)
+        assert "25 000" in passenger.inner_text("#matchResults")
         passenger.evaluate("openSheet('radarSheet')")
         passenger.fill("#radarFrom","Ingichka")
         passenger.fill("#radarTo","Samarqand")
@@ -106,12 +146,12 @@ with tempfile.TemporaryDirectory() as folder:
         passenger.keyboard.press("Escape")
         for width in (320,375,390,430,768):
             passenger.set_viewport_size({"width":width,"height":750})
-            for sheet in ("radarSheet","placesSheet","createOrderSheet","bookingSheet"):
+            for sheet in ("radarSheet","placesSheet","createOrderSheet","bookingSheet","matchSheet","smartRideSheet"):
                 passenger.evaluate("id=>openSheet(id)",sheet)
                 passenger.wait_for_timeout(400)
                 assert passenger.evaluate("document.documentElement.scrollWidth") == width
                 assert passenger.evaluate("()=>{const e=document.querySelector('.open .sheet-body');return e.scrollWidth<=e.clientWidth+1}"), (width,sheet)
             passenger.keyboard.press("Escape")
         assert not errors,errors
-        print("PRO browser integration passed")
+        print("SMART browser integration passed")
         browser.close()

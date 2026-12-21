@@ -1,5 +1,5 @@
 // Bump this when you deploy changes you need every user to pick up immediately.
-const CACHE_NAME = 'ingichka-taxi-v6';
+const CACHE_NAME = 'ingichka-taxi-v7';
 
 // NOTE: `_redirects` is a hosting config file and is not served publicly (404),
 // which made cache.addAll() reject and the service worker never installed.
@@ -8,7 +8,8 @@ const STATIC_ASSETS = [
   './index.html',
   './style.css',
   './app.js',
-  './pro.js'
+  './pro.js',
+  './smart.js'
 ];
 
 self.addEventListener('install', (event) => {
@@ -41,16 +42,8 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   const sameOrigin = url.origin === self.location.origin;
 
-  // API calls: network-first with cache fallback (offline feed)
-  if (url.pathname.includes('/api/') && url.pathname !== '/api/ads') return;
-  if (url.pathname === '/api/ads') {
-    event.respondWith(
-      fetch(req)
-        .then((res) => { putInCache(req, res); return res; })
-        .catch(() => caches.match(req))
-    );
-    return;
-  }
+  // Authenticated responses must never enter the service worker cache.
+  if (url.pathname.startsWith('/api/')) return;
 
   // Our own pages/scripts/styles: network-first so new deploys reach users,
   // cache only as an offline fallback (cache-first kept users on old app.js).

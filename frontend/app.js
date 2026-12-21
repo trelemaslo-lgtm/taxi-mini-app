@@ -454,6 +454,8 @@ function setActiveNav(name){
 window.nav = async (where)=>{
   playSfx("swipe");
 
+  if(where==="home"&&!getProfile())return showScreen(TG_AUTH?.binding?"screen-profile":"screen-auth");
+  if(where!=="admin"&&!getProfile())return;
   if(where==="home"){
     setActiveNav("home");
     showScreen("screen-home");
@@ -473,6 +475,7 @@ window.nav = async (where)=>{
     if(!TG_AUTH?.is_admin)return toast("Admin ruxsati kerak",true);
     showScreen("screen-admin");
     adminRefresh();
+    loadSmartAdmin();
   }
 };
 
@@ -573,34 +576,19 @@ function applyTelegramUserToProfileForm(user){
 }
 
 async function verifyTelegramAuth(){
+  TG_AUTH=null;
+  const initData=window.Telegram?.WebApp?.initData || "";
+  if(!initData)return false;
   try{
-    if(!(window.Telegram && Telegram.WebApp)) return;
-    const initData = Telegram.WebApp.initData || "";
-    if(!initData) return;
-
-    const res = await fetch(API + "/api/auth/telegram", {
-      method:"POST",
-      headers:{"Content-Type":"application/json"},
-      body: JSON.stringify({ initData })
-    });
-
-    const data = await res.json().catch(()=>({}));
-    if(!res.ok || !data.ok){
-      console.warn("Telegram auth verify failed", data);
-      toast("⚠️ Telegram auth verify failed", true);
-      return;
-    }
-
-    TG_AUTH = data.profile ? {...data.profile,is_admin:data.is_admin===true} : null;
+    const res=await apiFetch(API+"/api/auth/telegram",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({initData}),signal:AbortSignal.timeout(15000)});
+    const data=await res.json();
+    if(!res.ok || !data.ok)return false;
+    TG_AUTH={...data.profile,is_admin:data.is_admin===true,binding:data.binding};
     checkAdmin();
-    const userUnsafe = getTelegramUserUnsafe();
-    applyTelegramUserToProfileForm(userUnsafe);
-  }catch(e){
-    console.warn("Telegram auth error", e);
-  }
+    return true;
+  }catch{return false;}
 }
-
-
 
 function isTelegramWebApp(){
   return !!(window.Telegram && Telegram.WebApp);
@@ -692,12 +680,18 @@ window.tgToggleFullscreen = ()=>{
 
 // =================== ROLE/LANG/PROFILE ===================
 function getProfile(){
-  try{ return JSON.parse(localStorage.getItem("profile")||"null"); }catch{return null}
+  try{
+    const p=JSON.parse(localStorage.getItem("profile")||"null");
+    if(!p || !TG_AUTH?.binding || p.phone!==TG_AUTH.binding.phone || String(p.telegram_id)!==String(TG_AUTH.telegram_id))return null;
+    return p;
+  }catch{return null}
 }
 function setProfile(p){
   localStorage.setItem("profile", JSON.stringify(p));
 }
 window.selectRole = (role)=>{
+  if(!TG_AUTH?.binding)return showScreen("screen-auth");
+  if(role==="driver"&&!TG_AUTH.binding.driver_allowed)return toast("Haydovchi ruxsati tasdiqlanmagan",true);
   localStorage.setItem("role", role);
   updateProfileUIRole();
   triggerHaptic("light");
@@ -786,9 +780,11 @@ document.addEventListener("change", (e)=>{
 // =================== PROFILE SAVE ===================
 window.saveProfile = async ()=>{
   playSfx("tap");
+  if(!TG_AUTH?.binding)return showScreen("screen-auth");
   const role = localStorage.getItem("role");
+  if(role==="driver"&&!TG_AUTH.binding.driver_allowed)return toast("Haydovchi ruxsati tasdiqlanmagan",true);
   const name = qs("p-name")?.value.trim();
-  const phone = qs("p-phone")?.value.trim();
+  const phone = TG_AUTH.binding.phone;
   const carBrand = qs("p-car-brand")?.value.trim();
   const carNumber = qs("p-car-number")?.value.trim();
   const bio = qs("p-bio")?.value.trim();
@@ -805,7 +801,7 @@ window.saveProfile = async ()=>{
     photo = await fileToBase64(f);
   }
 
-  const tgUser = getTelegramUserUnsafe();
+  const tgUser = TG_AUTH;
   const profile = {
     role,
     name,
@@ -848,7 +844,7 @@ window.saveProfileEdit = async ()=>{
   const np = {
     ...p,
     name: qs("ep-name")?.value.trim(),
-    phone: qs("ep-phone")?.value.trim(),
+    phone: p.phone,
     carBrand: qs("ep-car-brand")?.value.trim(),
     carNumber: qs("ep-car-number")?.value.trim(),
     photo
@@ -1063,22 +1059,14 @@ async function loadAds(useNetwork=true){
   try{
     if(useNetwork){
       try{
-        const res = await fetch(API + "/api/ads");
+        const res = await apiFetch(API + "/api/ads");
         if(!res.ok) throw new Error("ads_unavailable");
         const data = await res.json();
         if(!Array.isArray(data)) throw new Error("invalid_feed");
         currentAds = data;
         updateRadar(data);
-        // A full storage quota should never hide a successful response.
-        try{
-          localStorage.setItem(FEED_CACHE_KEY, JSON.stringify({ ts: Date.now(), list: data }));
-        }catch{}
       }catch(error){
-        if(!currentAds){
-          const cache = JSON.parse(localStorage.getItem(FEED_CACHE_KEY) || "null");
-          if(!Array.isArray(cache?.list)) throw error;
-          currentAds = cache.list;
-        }
+        if(!currentAds)throw error;
         toast("Saqlangan e’lonlar ko‘rsatilmoqda", true);
       }
     }
@@ -1181,7 +1169,7 @@ function renderCard(ad, geo){
       <div class="card-left">
         <div class="card-avatar" ${avatarStyle}>${ad.photo ? "" : ICON(isDriver ? "car" : "user")}</div>
         <div style="min-width:0;">
-          <div class="card-name">${escapeHtml(ad.name || "—")}</div>
+          <div class="card-name">${escapeHtml(ad.name || "—")} ${ad.verified?'<span class="verified-mark" title="Admin tasdiqlagan">✓</span>':""}</div>
           <div class="card-sub">${sub}</div>
         </div>
       </div>
@@ -1253,7 +1241,7 @@ function openAdDetail(ad){
 async function likeDriver(adId){
   playSfx("tap");
   try{
-    const r = await fetch(API + `/api/ads/${adId}/like`, { method:"POST" });
+    const r = await apiFetch(API + `/api/ads/${adId}/like`, { method:"POST" });
     if(!r.ok) throw new Error("like fail");
     triggerHaptic("success");
     toast("Yoqdi — haydovchiga +1 ball");
@@ -1285,24 +1273,26 @@ function openChat(phone,name){
 }
 
 // =================== CHAT WS ===================
-function connectWs(){
-  if(wsConnected || (ws && ws.readyState === WebSocket.CONNECTING)) return;
+async function connectWs(){
+  if(wsConnecting || wsConnected || (ws && ws.readyState === WebSocket.CONNECTING)) return;
   const me = getProfile()?.phone;
   if(!me){
     toast("❗ Chat uchun profil kerak", true);
     return;
   }
+  wsConnecting=true;
   try{
-    // ws-server/app.py requires ?uid=<user id>, otherwise it closes the socket
-    ws = new WebSocket(`${WS_URL}?uid=${encodeURIComponent(me)}`);
-    ws.onopen = ()=>{
-      wsConnected = true;
-      resetChatReconnect();
-    };
+    const res=await apiFetch(API+"/api/chat/ticket",{method:"POST"});
+    if(!res.ok)throw Error("chat_not_configured");
+    const data=await res.json();
+    ws = new WebSocket(WS_URL);
+    ws.onopen = ()=>ws.send(JSON.stringify({type:"auth",ticket:data.ticket}));
     ws.onmessage = (ev)=>{
       try{
         const msg = JSON.parse(ev.data);
-        handleWs(msg);
+        if(msg.type==="hello"){wsConnected=true;resetChatReconnect();}
+        else if(msg.type==="sent_ack"&&!msg.delivered)toast("Qabul qiluvchi oflayn. Xabar yetkazilmadi",true);
+        else handleWs(msg);
       }catch(e){}
     };
     ws.onclose = ()=>{
@@ -1314,10 +1304,11 @@ function connectWs(){
       wsConnected = false;
     };
   }catch(e){
-    toast("❌ WS error", true);
-  }
+    toast("Chat ulanishi mavjud emas",true);
+  }finally{wsConnecting=false;}
 }
 
+let wsConnecting=false;
 function sendWs(payload){
   try{
     if(ws && wsConnected && ws.readyState === WebSocket.OPEN){
@@ -1439,7 +1430,7 @@ window.loadMapAds = async ()=>{
   }
 
   try{
-    const res = await fetch(API + "/api/ads");
+    const res = await apiFetch(API + "/api/ads");
     const ads = await res.json();
     const list = Array.isArray(ads) ? ads : [];
     const radius = parseInt(qs("radiusSlider")?.value || "5", 10);
@@ -1507,7 +1498,7 @@ window.publishAd = async ()=>{
   };
 
   try{
-    const r = await fetch(API + "/api/ads", {
+    const r = await apiFetch(API + "/api/ads", {
       method:"POST",
       headers:{ "Content-Type":"application/json" },
       body: JSON.stringify(payload)
@@ -1541,7 +1532,7 @@ async function renderMyAds(){
   if(!el || !p) return;
 
   try{
-    const res = await fetch(API + "/api/ads");
+    const res = await apiFetch(API + "/api/ads");
     const data = await res.json();
     const mine = (Array.isArray(data)?data:[]).filter(a => a.phone === p.phone);
 
@@ -1606,7 +1597,7 @@ async function renderProfileView(){
 
   // load points from backend
   try{
-    const r = await fetch(API + `/api/users/${encodeURIComponent(p.phone)}/stats`);
+    const r = await apiFetch(API + `/api/users/${encodeURIComponent(p.phone)}/stats`);
     const j = await r.json();
     const points = j.points || 0;
     const rating = j.rating || 0;
@@ -1689,7 +1680,7 @@ window.loadTopDrivers = async ()=>{
   const el = qs("topDrivers");
   if(!el) return;
   try{
-    const r = await fetch(API + "/api/drivers/top?limit=8");
+    const r = await apiFetch(API + "/api/drivers/top?limit=8");
     if(!r.ok) throw new Error("activity_unavailable");
     const j = await r.json();
     const list = j.drivers || [];
@@ -1709,7 +1700,7 @@ window.loadNews = async ()=>{
   const el = qs("newsList");
   if(!el) return;
   try{
-    const r = await fetch(API + "/api/news");
+    const r = await apiFetch(API + "/api/news");
     if(!r.ok) throw new Error("activity_unavailable");
     const j = await r.json();
     const list = j.news || [];
@@ -1728,7 +1719,7 @@ window.toggleFavorite = async (driverPhone)=>{
   const p = getProfile();
   if(!p) return;
   try{
-    const r = await fetch(API + "/api/favorites/toggle", {
+    const r = await apiFetch(API + "/api/favorites/toggle", {
       method:"POST", headers:{"Content-Type":"application/json"},
       body: JSON.stringify({ user_phone: p.phone, driver_phone: driverPhone })
     });
@@ -1745,7 +1736,7 @@ window.loadFavorites = async ()=>{
   const p = getProfile();
   if(!p){ el.innerHTML=""; return; }
   try{
-    const r = await fetch(API + `/api/favorites?user_phone=${encodeURIComponent(p.phone)}`);
+    const r = await apiFetch(API + `/api/favorites?user_phone=${encodeURIComponent(p.phone)}`);
     if(!r.ok) throw new Error("activity_unavailable");
     const j = await r.json();
     const list = j.favorites || [];
@@ -1777,7 +1768,7 @@ window.reportAd = async (adId)=>{
   const reason = prompt("Report sababi?");
   if(!reason) return;
   try{
-    const r = await fetch(API + "/api/reports", {
+    const r = await apiFetch(API + "/api/reports", {
       method:"POST", headers:{"Content-Type":"application/json"},
       body: JSON.stringify({ ad_id: adId, reporter_phone: p.phone, reason })
     });
@@ -1793,12 +1784,14 @@ window.loadNotifications = async ()=>{
   const p = getProfile();
   if(!p){ el.innerHTML=""; return; }
   try{
-    const r = await fetch(API + `/api/notifications?user_phone=${encodeURIComponent(p.phone)}`);
+    const r = await apiFetch(API + `/api/notifications?user_phone=${encodeURIComponent(p.phone)}`);
     if(!r.ok) throw new Error("activity_unavailable");
     const j = await r.json();
     const list = j.notifications || [];
+    const mark=document.createElement("button");mark.className="btn full";mark.textContent="Barchasini o‘qilgan qilish";mark.onclick=async()=>{const r=await apiFetch(API+"/api/notifications/read",{method:"POST"});if(r.ok)loadNotifications();};
     if(!list.length){ el.innerHTML = ""; return; }
     el.innerHTML = listTitle("bell", "Bildirishnomalar");
+    if(list.some(n=>!n.read))el.append(mark);
     list.slice(0,10).forEach(n=>{
       const div = document.createElement("div");
       div.className = "card";
@@ -1859,7 +1852,7 @@ window.createBookingPro = async ()=>{
   if(submit.disabled) return;
   submit.disabled = true;
   try{
-    const r = await fetch(API + "/api/bookings", {
+    const r = await apiFetch(API + "/api/bookings", {
       method:"POST", headers:{"Content-Type":"application/json"},
       body: JSON.stringify({ ad_id, client_phone:p.phone, driver_phone, booking_time, seats, seat_ids: selectedBookingSeats() })
     });
@@ -1886,7 +1879,7 @@ window.loadBookingsPro = async ()=>{
   const p = getProfile();
   if(!p){ el.innerHTML=""; return; }
   try{
-    const r = await fetch(API + `/api/bookings?client_phone=${encodeURIComponent(p.phone)}`);
+    const r = await apiFetch(API + `/api/bookings?client_phone=${encodeURIComponent(p.phone)}`);
     if(!r.ok) throw new Error("activity_unavailable");
     const j = await r.json();
     const list = j.bookings || [];
@@ -1906,7 +1899,7 @@ window.loadDriverCalendar = async ()=>{
   const p = getProfile();
   if(!p || p.role!=="driver"){ el.innerHTML=""; return; }
   try{
-    const r = await fetch(API + `/api/drivers/${encodeURIComponent(p.phone)}/calendar`);
+    const r = await apiFetch(API + `/api/drivers/${encodeURIComponent(p.phone)}/calendar`);
     if(!r.ok) throw new Error("activity_unavailable");
     const j = await r.json();
     const list = j.calendar || [];
@@ -1922,7 +1915,7 @@ window.loadDriverCalendar = async ()=>{
 
 window.loadBookingRemindersPreview = async ()=>{
   try{
-    const r = await fetch(API + "/api/bookings/reminders?within_minutes=30");
+    const r = await apiFetch(API + "/api/bookings/reminders?within_minutes=30");
     const j = await r.json();
     const n = (j.reminders||[]).length;
     if(n>0) toast(`⏰ ${n} ta bron 30 min ichida. Bot ping worker shu endpointdan oladi.`);
@@ -1937,7 +1930,7 @@ window.openMapDirections = async (lat, lng, fromPlace, toPlace)=>{
     if(lat && lng){ q.set("lat", String(lat)); q.set("lng", String(lng)); }
     q.set("from", fromPlace || "");
     q.set("to", toPlace || "");
-    const r = await fetch(API + `/api/maps/deeplink?${q.toString()}`);
+    const r = await apiFetch(API + `/api/maps/deeplink?${q.toString()}`);
     const j = await r.json();
     if(!r.ok || !j.ok) throw new Error();
     window.open(j.google, "_blank");
@@ -1951,7 +1944,7 @@ window.createSupportTicket = async ()=>{
   const message = qs("ticket-message")?.value.trim();
   if(!subject || !message) return toast("Mavzu va xabar kiriting", true);
   try{
-    const r = await fetch(API + "/api/support/tickets", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({ user_phone:p.phone, subject, message }) });
+    const r = await apiFetch(API + "/api/support/tickets", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({ user_phone:p.phone, subject, message }) });
     const j = await r.json();
     if(!r.ok || !j.ok) throw new Error();
     toast("🎫 Ticket yuborildi");
@@ -1966,7 +1959,7 @@ window.loadSupportTickets = async ()=>{
   const p = getProfile();
   if(!p){ el.innerHTML=""; return; }
   try{
-    const r = await fetch(API + `/api/support/tickets?user_phone=${encodeURIComponent(p.phone)}`);
+    const r = await apiFetch(API + `/api/support/tickets?user_phone=${encodeURIComponent(p.phone)}`);
     if(!r.ok) throw new Error("activity_unavailable");
     const j = await r.json();
     const list = j.tickets || [];
@@ -2034,6 +2027,10 @@ window.createOrder = async ()=>{
   const ride_time = qs("ord-time")?.value.trim();
   const people_count = Number(qs("ord-people").value);
   const note = qs("ord-note")?.value.trim() || "";
+  const service_kind=qs("serviceKind").value;
+  const service_details=service_kind==="ride"?"":qs("serviceDetails").value.trim();
+  const recipient_consent=qs("recipientConsent").checked;
+  if(service_kind!=="ride"&&(!service_details||!recipient_consent))return toast("Qabul qiluvchi ma’lumoti va rozilik kerak",true);
   const desired_price=qs("ord-price").value;
   if(desired_price && (!/^\d+$/.test(desired_price)||Number(desired_price)<1||Number(desired_price)>1e9))return toast("Narxni tekshiring",true);
 
@@ -2049,13 +2046,13 @@ window.createOrder = async ()=>{
   submit.disabled = true;
 
   try{
-    const r = await fetch(API + "/api/orders", {
+    const r = await apiFetch(API + "/api/orders", {
       method:"POST",
       headers:{"Content-Type":"application/json"},
       body: JSON.stringify({
         client_phone: p.phone,
         client_name: p.name || "",
-        from, to, ride_time, people_count, note, desired_price
+        from, to, ride_time, people_count, note, desired_price, service_kind, service_details, recipient_consent
       })
     });
     const j = await r.json();
@@ -2065,6 +2062,7 @@ window.createOrder = async ()=>{
     closeSheet("createOrderSheet");
     ["ord-from","ord-to","ord-time","ord-note","ord-price"].forEach(id=>{ if(qs(id)) qs(id).value=""; });
     qs("ord-people").value = "1";
+    resetService();
     showActivity("ordersList", true);
   }catch(e){
     toast("Buyurtma tasdiqlanmadi. Safarlarim bo‘limini tekshiring.", true);
@@ -2083,7 +2081,7 @@ window.loadOrders = async ()=>{
   if(!listEl.children.length) listEl.innerHTML = `<div class="skeleton"></div>`;
 
   try{
-    const res = await fetch(API + `/api/orders?role=${encodeURIComponent(role)}&phone=${encodeURIComponent(p.phone||"")}`);
+    const res = await apiFetch(API + `/api/orders?role=${encodeURIComponent(role)}&phone=${encodeURIComponent(p.phone||"")}`);
     const data = await res.json();
     if(!res.ok || !Array.isArray(data)) throw new Error("orders_unavailable");
     if(getProfile()?.phone!==p.phone || getProfile()?.role!==p.role)return;
@@ -2122,7 +2120,7 @@ window.loadOrders = async ()=>{
       if(mineDriver && ["accepted","on_the_way"].includes(o.status)){
         actions += `
           <div class="row2">
-            ${o.status==="accepted" ? `<button class="btn primary full" onclick="setOrderStatus('${id}','on_the_way')">${ICON("car")} Yo‘ldaman</button>` : `<button class="btn primary full" onclick="setOrderStatus('${id}','done')">${ICON("check")} Yakunlash</button>`}
+            ${o.status==="accepted" ? `<button class="btn primary full" onclick="openSmartRide('${id}',true)">${ICON("car")} Yo‘ldaman</button>` : `<button class="btn primary full" onclick="setOrderStatus('${id}','done')">${ICON("check")} Yakunlash</button>`}
           </div>`;
       }
 
@@ -2142,6 +2140,7 @@ window.loadOrders = async ()=>{
         <div class="order-meta">
           <div class="badge">${ICON("clock")}${escapeHtml(String(o.ride_time||"").replace("T"," "))}</div>
           <div class="badge">${ICON("users")}${escapeHtml(String(o.people_count))} kishi</div>
+          ${o.service_kind && o.service_kind!=="ride"?`<div class="badge">${o.service_kind==="family"?"Yaqinim uchun":"Posilka"}</div>`:""}
           ${o.desired_price ? `<div class="badge">${ICON("cash")} Taklif: ${escapeHtml(moneyPretty(o.desired_price))} so‘m</div>` : ""}
           ${o.offer_price ? `<div class="badge">${ICON("cash")}${escapeHtml(moneyPretty(o.offer_price))} so‘m</div>` : ""}
         </div>
@@ -2152,6 +2151,13 @@ window.loadOrders = async ()=>{
         ${o.cancel_reason ? `<div class="card-note">Sabab: ${escapeHtml(o.cancel_reason)}</div>` : ""}
         ${actions ? `<div class="order-actions">${actions}</div>` : ""}
       `;
+      if((mineClient || mineDriver) && ["accepted","on_the_way"].includes(o.status)){
+        const hub=document.createElement("button");
+        hub.className="btn full smart-hub";
+        hub.innerHTML=ICON("shield")+" Safar markazi";
+        hub.onclick=()=>openSmartRide(o.id,mineDriver);
+        card.append(hub);
+      }
       if((mineClient || mineDriver) && ["accepted","on_the_way","done"].includes(o.status)){
         const share = document.createElement("button");
         share.className = "btn full repeat-trip";
@@ -2181,7 +2187,7 @@ window.respondOrder = async (orderId, action)=>{
   if(action==="accept" && (!/^\d+$/.test(offer_price) || Number(offer_price)<1 || Number(offer_price)>1e9)) return toast("Narxni kiriting",true);
 
   try{
-    const r = await fetch(API + `/api/orders/${orderId}/respond`, {
+    const r = await apiFetch(API + `/api/orders/${orderId}/respond`, {
       method:"POST",
       headers:{"Content-Type":"application/json"},
       body: JSON.stringify({ driver_phone: p.phone, action, offer_price, reason })
@@ -2195,19 +2201,20 @@ window.respondOrder = async (orderId, action)=>{
   }
 };
 
-window.setOrderStatus = async (orderId, status)=>{
+window.setOrderStatus = async (orderId, status, pin)=>{
   const p = getProfile();
   if(!p) return;
   try{
-    const r = await fetch(API + `/api/orders/${orderId}/status`, {
+    const r = await apiFetch(API + `/api/orders/${orderId}/status`, {
       method:"POST",
       headers:{"Content-Type":"application/json"},
-      body: JSON.stringify({ actor_phone: p.phone, status })
+      body: JSON.stringify({ actor_phone: p.phone, status, pin })
     });
     const j = await r.json();
-    if(!r.ok || !j.ok) throw new Error("status_fail");
-    toast("Order holati yangilandi");
+    if(!r.ok || !j.ok){toast(j.error==="invalid_pin"?"PIN noto‘g‘ri":j.error==="pin_locked"?"PIN bloklandi. Admin bilan bog‘laning":"Holat yangilanmadi",true);return false;}
+    toast("Safar holati yangilandi");
     await loadOrders();
+    return true;
   }catch(e){
     toast("Status xatolik", true);
   }
@@ -2220,7 +2227,7 @@ window.cancelOrder = async (orderId)=>{
   if(!reason) return toast("Cancel sababi kiriting", true);
 
   try{
-    const r = await fetch(API + `/api/orders/${orderId}/cancel`, {
+    const r = await apiFetch(API + `/api/orders/${orderId}/cancel`, {
       method:"POST",
       headers:{"Content-Type":"application/json"},
       body: JSON.stringify({ actor_phone: p.phone, reason })
@@ -2236,8 +2243,7 @@ window.cancelOrder = async (orderId)=>{
 
 // =================== ADMIN ===================
 function checkAdmin(){
-  const btn = document.querySelector(".admin-only");
-  if(btn) btn.style.display = TG_AUTH?.is_admin ? "flex" : "none";
+  document.querySelectorAll(".admin-only").forEach(btn=>{btn.hidden=!TG_AUTH?.is_admin;btn.style.display=TG_AUTH?.is_admin?"flex":"none";});
 }
 function adminFetch(url, options={}){
   const headers = new Headers(options.headers);
@@ -2365,7 +2371,7 @@ window.sendDonate = async ()=>{
   const amount = parseFloat(qs("donate-amount")?.value || "0");
   if(amount <= 0) return toast("Donate miqdori noto‘g‘ri", true);
   try{
-    const r = await fetch(API + "/api/donate", {
+    const r = await apiFetch(API + "/api/donate", {
       method:"POST",
       headers:{"Content-Type":"application/json"},
       body: JSON.stringify({ phone, amount })
@@ -2384,7 +2390,7 @@ window.applyPromoCode = async ()=>{
   const code = qs("promo-apply-code")?.value.trim();
   if(!code) return toast("Promo code kiriting", true);
   try{
-    const r = await fetch(API + "/api/promo/apply", {
+    const r = await apiFetch(API + "/api/promo/apply", {
       method:"POST",
       headers:{"Content-Type":"application/json"},
       body: JSON.stringify({ code })
@@ -2503,7 +2509,6 @@ document.addEventListener("DOMContentLoaded", async ()=>{
 
   // Don't block startup on the backend: a cold Render instance can take ~50s to answer,
   // which kept the loading screen up the whole time.
-  verifyTelegramAuth();
   registerServiceWorker();
 
   // loading
@@ -2517,22 +2522,9 @@ document.addEventListener("DOMContentLoaded", async ()=>{
   updateHeroName();
   renderCarGallery();
 
-  // init start screen
-  const role = localStorage.getItem("role");
-  const profile = getProfile();
+  initSmart();
+  await startAuthenticatedApp();
 
-  if(!role){
-    showScreen("screen-role");
-  }else if(!profile){
-    showScreen("screen-profile");
-    updateProfileUIRole();
-  }else{
-    showScreen("screen-home");
-    await Promise.all([loadAds(), showActivity(qs("activitySelect").value)]);
-    await loadBookingRemindersPreview();
-    await renderProfileView();
-    renderCarGallery();
-  }
 });
 
 // Ride controls use local device time, matching datetime-local and the API.

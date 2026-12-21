@@ -1040,3 +1040,23 @@ html[data-glass="on"] :is(.pro-tile,.island-button,.pro-metric,.seat-estimate){b
 .radar-match{margin-top:8px;height:auto;min-height:44px;white-space:normal}
 [hidden]{display:none!important}
 @media(max-width:350px){.pro-tile{padding:9px;gap:6px}.pro-tile small{font-size:10px}}
+
+/* SMART 4.0 */
+body[data-screen="screen-auth"] .bottom{display:none}
+.auth-card{margin:24px 0;padding:20px;gap:18px;border-radius:30px}
+.auth-card h1{margin:0;font-size:26px;letter-spacing:-.035em}
+#bindingForm{display:grid;gap:12px}
+.smart-match-tile{width:100%;display:flex;align-items:center;gap:12px;padding:14px;margin:2px 0 14px;border:1px solid var(--edge);border-radius:23px;background:var(--surface-2);text-align:left}
+.smart-match-tile span:nth-child(2){flex:1}.smart-match-tile small{display:block;color:var(--muted);font-size:12px}
+html[data-glass="on"] :is(.smart-match-tile,.smart-status,.gps-card,.auth-card,.smart-admin){background:linear-gradient(145deg,var(--sheen),transparent 55%),var(--pane);border:1px solid var(--edge);box-shadow:inset 0 1px 0 var(--sheen);backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px)}
+.smart-status,.gps-card{border-radius:22px;background:var(--surface-2);padding:14px;font-weight:700}
+#smartPin,#smartSOS,#serviceExtra,#adminBindings,#adminSafety{display:grid;gap:10px}
+.ride-pin{text-align:center;font-size:34px;letter-spacing:.18em;font-weight:850;color:var(--text);padding:12px;border-radius:18px;background:var(--surface-2)}
+#smartMap{height:190px;border-radius:16px;overflow:hidden;margin:10px 0}
+#gpsMessage{font-size:13px;margin-bottom:10px;overflow-wrap:anywhere}
+.verified-mark{display:inline-grid;place-items:center;background:#12a779;color:white;width:18px;height:18px;border-radius:50%;font-size:13px}
+.smart-hub{margin-top:12px}
+.trip-island{position:sticky;top:calc(var(--safe-top) + var(--top-h) + 8px);z-index:15}
+.smart-admin .card{padding:12px;gap:9px;display:grid;overflow-wrap:anywhere}
+
+.quick.has-unread{position:relative}.quick.has-unread::after{content:attr(data-unread);position:absolute;top:-3px;right:7px;background:#d94252;color:white;border-radius:12px;padding:2px 5px;font-size:10px;font-weight:800}

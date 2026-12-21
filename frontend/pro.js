@@ -76,7 +76,7 @@ function updateBookingEstimate(){
 async function decideOffer(id,accept){
   if(!getProfile())return;
   try{
-    const r=await fetch(API+"/api/orders/"+encodeURIComponent(id)+"/offer",{
+    const r=await apiFetch(API+"/api/orders/"+encodeURIComponent(id)+"/offer",{
       method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({client_phone:getProfile().phone,accept})
     });
     if(!r.ok)throw Error();
@@ -96,7 +96,7 @@ function updateTripIsland(orders,p){
   label.textContent=orderStatusLabel(ride.status)+" · "+ride.from+" → "+ride.to;
   b.innerHTML=ICON("route");
   b.append(label);
-  b.onclick=()=>showActivity("ordersList",true);
+  b.onclick=()=>["accepted","on_the_way"].includes(ride.status)?openSmartRide(ride.id,ride.driver_phone===p.phone):showActivity("ordersList",true);
   el.append(b);
 }
 function loadPlaces(){
@@ -170,7 +170,7 @@ async function loadDriverDesk(){
   if(p?.role!=="driver")return;
   const host=qs("driverMetrics");
   try{
-    const r=await fetch(API+"/api/orders?role=driver&phone="+encodeURIComponent(p.phone));
+    const r=await apiFetch(API+"/api/orders?role=driver&phone="+encodeURIComponent(p.phone));
     if(!r.ok)throw Error();
     const orders=await r.json();
     if(!Array.isArray(orders))throw Error();
@@ -229,7 +229,7 @@ function initPro(){
       loadAds();
       // Do not replace interactive inputs in an active orders list while typing.
       if(qs("activitySelect").value!=="ordersList"){
-        fetch(API+"/api/orders?role="+encodeURIComponent(getProfile().role)+"&phone="+encodeURIComponent(getProfile().phone)).then(r=>r.ok?r.json():[]).then(o=>{if(Array.isArray(o))updateTripIsland(o,getProfile());}).catch(()=>{});
+        apiFetch(API+"/api/orders?role="+encodeURIComponent(getProfile().role)+"&phone="+encodeURIComponent(getProfile().phone)).then(r=>r.ok?r.json():[]).then(o=>{if(Array.isArray(o))updateTripIsland(o,getProfile());}).catch(()=>{});
       }
     }
   },60000);

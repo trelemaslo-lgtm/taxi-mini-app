@@ -1,131 +1,89 @@
+"""Authenticated, foreground-only chat transport. No chat history or presence broadcast."""
+import asyncio
+import base64
+import hashlib
+import hmac
+import json
+import os
+import time
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.middleware.cors import CORSMiddleware
-import json, time
-from typing import Dict, Any, Optional
 
 app = FastAPI()
+connections = {}
+used = {}
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
 
-connections: Dict[str, WebSocket] = {}
-last_seen: Dict[str, float] = {}
-
-def now():
-    return time.time()
-
-async def safe_send(ws: WebSocket, payload: Dict[str, Any]):
+def authenticate(ticket):
+    key=os.environ.get("WS_AUTH_SECRET","")
+    if len(key)<32 or not isinstance(ticket,str) or len(ticket)>2048:return None
     try:
-        await ws.send_text(json.dumps(payload))
-    except:
-        pass
+        body,signature=ticket.split(".",1)
+        expected=hmac.new(key.encode(),body.encode(),hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(signature,expected):return None
+        data=json.loads(base64.urlsafe_b64decode(body))
+        now=time.time()
+        if not isinstance(data["phone"],str) or not data["phone"] or not now < data["exp"] <= now+121:return None
+        for nonce,expiry in list(used.items()):
+            if expiry<=now:used.pop(nonce,None)
+        if data["nonce"] in used or len(used)>=10000:return None
+        used[data["nonce"]]=data["exp"]
+        return data["phone"]
+    except (ValueError,TypeError,KeyError,AttributeError):return None
 
-async def send_to(uid: str, payload: Dict[str, Any]):
-    ws = connections.get(uid)
-    if ws:
-        await safe_send(ws, payload)
 
-async def broadcast(payload: Dict[str, Any], exclude: Optional[str]=None):
-    for uid, ws in list(connections.items()):
-        if exclude and uid == exclude:
-            continue
-        await safe_send(ws, payload)
+async def safe_send(ws,payload):
+    try:
+        await ws.send_json(payload)
+        return True
+    except Exception:return False
+
 
 @app.websocket("/ws")
 async def ws_endpoint(ws: WebSocket):
     await ws.accept()
-
-    uid = (ws.query_params.get("uid") or "").strip()
-    if not uid:
-        await safe_send(ws, {"type":"error","message":"uid required"})
-        await ws.close()
-        return
-
-    connections[uid] = ws
-    last_seen[uid] = now()
-
-    # notify online
-    await broadcast({"type":"presence","uid":uid,"status":"online"}, exclude=uid)
-
-    # hello
-    await safe_send(ws, {"type":"hello","uid":uid,"ts":int(now())})
-
+    uid=None
     try:
-        while True:
-            raw = await ws.receive_text()
-            last_seen[uid] = now()
-
-            try:
-                data = json.loads(raw)
-            except:
-                await safe_send(ws, {"type":"error","message":"invalid json"})
+        first=await asyncio.wait_for(ws.receive_json(),timeout=8)
+        uid=authenticate(first.get("ticket")) if isinstance(first,dict) and first.get("type")=="auth" else None
+        if not uid:
+            await ws.close(code=1008)
+            return
+        previous=connections.get(uid)
+        connections[uid]=ws
+        if previous and previous is not ws:
+            try:await previous.close(code=1008)
+            except Exception:pass
+        await safe_send(ws,{"type":"hello","uid":uid})
+        deadline=time.monotonic()+1800
+        window=time.monotonic()
+        count=0
+        while time.monotonic()<deadline:
+            data=await asyncio.wait_for(ws.receive_json(),timeout=max(.1,deadline-time.monotonic()))
+            if not isinstance(data,dict):continue
+            now=time.monotonic()
+            if now-window>=5:window=now;count=0
+            count+=1
+            if count>40:
+                await ws.close(code=1008)
+                return
+            kind=data.get("type")
+            if kind=="ping":
+                await safe_send(ws,{"type":"pong"})
                 continue
-
-            t = data.get("type")
-
-            if t == "ping":
-                await safe_send(ws, {"type":"pong","ts":int(now())})
-                continue
-
-            if t == "typing":
-                payload = {
-                    "type":"typing",
-                    "chat_id": str(data.get("chat_id","")),
-                    "uid": uid,
-                    "from": uid,
-                    "status": str(data.get("status","on")),
-                    "ts": int(now())
-                }
-                to_uid = str(data.get("to","")).strip()
-                # send only to the chat partner instead of every connected user
-                if to_uid:
-                    await send_to(to_uid, payload)
-                else:
-                    await broadcast(payload, exclude=uid)
-                continue
-
-            if t in ("message", "chat"):
-                to_uid = str(data.get("to","")).strip()
-                text = str(data.get("text","")).strip()
-                chat_id = str(data.get("chat_id","")).strip()
-
-                if not to_uid or not text:
-                    await safe_send(ws, {"type":"error","message":"to/text required"})
-                    continue
-
-                payload = {
-                    "type":"message",
-                    "chat_id": chat_id or f"{min(uid,to_uid)}_{max(uid,to_uid)}",
-                    "from": uid,
-                    "to": to_uid,
-                    "text": text,
-                    "ts": int(now())
-                }
-
-                # send to receiver and echo sender
-                await send_to(to_uid, payload)
-                await safe_send(ws, payload)
-                continue
-
-            if t == "presence_list":
-                online = list(connections.keys())
-                await safe_send(ws, {"type":"presence_list","online":online})
-                continue
-
-            await safe_send(ws, {"type":"error","message":"unknown type"})
-
-    except WebSocketDisconnect:
-        pass
-    except Exception:
-        pass
+            peer=data.get("to")
+            if not isinstance(peer,str) or not peer or len(peer)>32 or peer==uid:continue
+            target=connections.get(peer)
+            if kind=="typing":
+                if target:await safe_send(target,{"type":"typing","from":uid,"to":peer})
+            elif kind in ("chat","message"):
+                message=data.get("text")
+                if not isinstance(message,str) or not message.strip() or len(message)>2000:continue
+                payload={"type":"message","from":uid,"to":peer,"text":message.strip(),"ts":int(time.time())}
+                delivered=bool(target and await safe_send(target,payload))
+                await safe_send(ws,{"type":"sent_ack","to":peer,"delivered":delivered})
+        await ws.close(code=1008)
+    except (WebSocketDisconnect,asyncio.TimeoutError,ValueError,RuntimeError):
+        try:await ws.close(code=1008)
+        except Exception:pass
     finally:
-        # If the same user reconnected (new tab / reload), connections[uid] already
-        # points to the NEW socket; removing it here would make them look offline.
-        if connections.get(uid) is ws:
-            connections.pop(uid, None)
-            await broadcast({"type":"presence","uid":uid,"status":"offline"})
+        if uid and connections.get(uid) is ws:connections.pop(uid,None)
