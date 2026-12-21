@@ -1,11 +1,9 @@
 """Authenticated, foreground-only chat transport. No chat history or presence broadcast."""
 import asyncio
-import base64
-import hashlib
-import hmac
 import json
 import os
 import time
+import urllib.request
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 
 app = FastAPI()
@@ -13,22 +11,28 @@ connections = {}
 used = {}
 
 
-def authenticate(ticket):
-    key=os.environ.get("WS_AUTH_SECRET","")
-    if len(key)<32 or not isinstance(ticket,str) or len(ticket)>2048:return None
+BACKEND_URL=os.environ.get("BACKEND_URL","https://taxi-mini-app.onrender.com")
+
+
+def verify(ticket):
+    """The backend signed the ticket, so it also checks it; no secret is shared between the services."""
+    request=urllib.request.Request(BACKEND_URL+"/api/chat/verify",data=json.dumps({"ticket":ticket}).encode(),
+                                   headers={"Content-Type":"application/json"})
+    with urllib.request.urlopen(request,timeout=20) as response:
+        return json.load(response)
+
+
+async def authenticate(ticket):
+    if not isinstance(ticket,str) or len(ticket)>2048:return None
     try:
-        body,signature=ticket.split(".",1)
-        expected=hmac.new(key.encode(),body.encode(),hashlib.sha256).hexdigest()
-        if not hmac.compare_digest(signature,expected):return None
-        data=json.loads(base64.urlsafe_b64decode(body))
+        data=await asyncio.to_thread(verify,ticket)
         now=time.time()
-        if not isinstance(data["phone"],str) or not data["phone"] or not now < data["exp"] <= now+121:return None
         for nonce,expiry in list(used.items()):
             if expiry<=now:used.pop(nonce,None)
-        if data["nonce"] in used or len(used)>=10000:return None
+        if data["nonce"] in used or len(used)>=10000:return None   # a ticket works once
         used[data["nonce"]]=data["exp"]
         return data["phone"]
-    except (ValueError,TypeError,KeyError,AttributeError):return None
+    except (OSError,ValueError,KeyError):return None
 
 
 async def safe_send(ws,payload):
@@ -44,7 +48,7 @@ async def ws_endpoint(ws: WebSocket):
     uid=None
     try:
         first=await asyncio.wait_for(ws.receive_json(),timeout=8)
-        uid=authenticate(first.get("ticket")) if isinstance(first,dict) and first.get("type")=="auth" else None
+        uid=await authenticate(first.get("ticket")) if isinstance(first,dict) and first.get("type")=="auth" else None
         if not uid:
             await ws.close(code=1008)
             return
