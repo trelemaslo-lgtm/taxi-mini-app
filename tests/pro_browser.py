@@ -14,7 +14,6 @@ import db
 import json
 from test_auth_helpers import signed_contact, signed_data
 os.environ["TELEGRAM_BOT_TOKEN"]="test-token"
-os.environ["WS_AUTH_SECRET"]="x"*40
 
 with tempfile.TemporaryDirectory() as folder:
     db.DB_PATH = str(Path(folder) / "test.db")
@@ -49,7 +48,7 @@ with tempfile.TemporaryDirectory() as folder:
             p.route("**/*",route)
             uid=1 if phone=="123" else 2
             init=signed_data(uid)
-            p.add_init_script(f"window.Telegram={{WebApp:{{initData:{json.dumps(init)},initDataUnsafe:{{user:{{id:{uid}}}}},ready:()=>{{}},expand:()=>{{}}}}}};localStorage.role='{role}';localStorage.profile=JSON.stringify({{name:'Test {role}',role:'{role}',phone:'{phone}',telegram_id:'{uid}'}});localStorage.sfx='0'")
+            p.add_init_script(f"window.Telegram={{WebApp:{{initData:{json.dumps(init)},initDataUnsafe:{{user:{{id:{uid}}}}},ready:()=>{{}},expand:()=>{{}},requestWriteAccess:cb=>{{window.writeAsked=(window.writeAsked||0)+1;cb(true)}}}}}};localStorage.role='{role}';localStorage.profile=JSON.stringify({{name:'Test {role}',role:'{role}',phone:'{phone}',telegram_id:'{uid}'}});localStorage.sfx='0'")
             p.goto("https://test.local/")
             p.wait_for_timeout(1000)
             return p
@@ -65,6 +64,10 @@ with tempfile.TemporaryDirectory() as folder:
         unconfigured.close()
         driver=page("driver","456")
         passenger=page("client","123")
+        # Telegram is asked for permission once, and the server knows who works as a driver.
+        with db.get_conn() as conn:
+            assert {tuple(r) for r in conn.execute("SELECT * FROM telegram_notify")}=={("1",0,1),("2",1,1)}
+        assert driver.evaluate("syncTelegramNotify().then(()=>writeAsked)")==1
         driver.click("#navCreate")
         driver.fill("#ad-from","Ingichka")
         driver.fill("#ad-to","Samarqand")
@@ -72,6 +75,7 @@ with tempfile.TemporaryDirectory() as folder:
         driver.check("#seatLayoutEnabled")
         driver.click("#adSeatMap .front")
         driver.click("#adSeatMap .rear_left")
+        assert driver.locator("#adSeats button[aria-pressed=true]").inner_text()=="2" and driver.locator("#adSeats button:disabled").count()==4
         driver.click("#sendAd")
         driver.wait_for_timeout(500)
         ad=db.list_ads()[0]
@@ -143,10 +147,19 @@ with tempfile.TemporaryDirectory() as folder:
         passenger.locator("#cards .badge",has_text="4.0 (1)").wait_for(state="attached")
         assert passenger.locator(".ride-stars button.on").count()==4
         assert db.get_user_stats("456")["rating"]==4
+        passenger.click(".ride-stars [data-tag=clean]")
+        passenger.locator(".ride-stars [data-tag=clean][aria-pressed=true]:enabled").wait_for()
+        if os.environ.get("SHOT"): passenger.locator(".ride-stars").scroll_into_view_if_needed(); passenger.screenshot(path=os.environ["SHOT"])
+        assert db.get_user_stats("456")["tags"]=={"clean":1}
+        passenger.evaluate("loadAds()")
+        passenger.wait_for_timeout(300)
+        passenger.click("#cards .card-name")
+        assert "Toza mashina · 1" in passenger.text_content("#detailBody")
+        passenger.keyboard.press("Escape")
         driver.click("#navProfile")
         driver.wait_for_timeout(450)
         assert "25 000" in driver.inner_text("#driverMetrics")
-        assert driver.inner_text("#pv-rating")=="4.0"
+        assert driver.inner_text("#pv-rating")=="4.0" and driver.inner_text("#pv-tags")=="Toza mashina · 1"
         driver.fill("#driverExpense","10000")
         driver.locator("#driverExpense").press("Tab")
         assert "15 000" in driver.inner_text("#driverNet")
@@ -166,7 +179,7 @@ with tempfile.TemporaryDirectory() as folder:
         passenger.keyboard.press("Escape")
         for width in (320,375,390,430,768):
             passenger.set_viewport_size({"width":width,"height":750})
-            for sheet in ("radarSheet","placesSheet","createOrderSheet","bookingSheet","matchSheet","smartRideSheet"):
+            for sheet in ("createAdSheet","radarSheet","placesSheet","createOrderSheet","bookingSheet","matchSheet","smartRideSheet"):
                 passenger.evaluate("id=>openSheet(id)",sheet)
                 passenger.wait_for_timeout(400)
                 assert passenger.evaluate("document.documentElement.scrollWidth") == width
@@ -191,13 +204,16 @@ with tempfile.TemporaryDirectory() as folder:
         # A passenger's own ad is visible right after publishing.
         fresh.click("#navCreate")
         assert fresh.text_content("#adSeatsLabel")=="Necha kishi"
-        for field,value in (("from","Ingichka"),("to","Toshkent"),("price","25,000"),("seats","")):
+        for field,value in (("from","Ingichka"),("to","Toshkent"),("price","25,000")):
             fresh.fill("#ad-"+field,value)
         fresh.click("#sendAd")   # people count is missing
         fresh.wait_for_timeout(200)
         assert fresh.locator("#createAdSheet.open").count()==1
-        fresh.fill("#ad-seats","2")
+        fresh.click("#adSeats [data-n='2']")
+        fresh.click("#adTypes [data-type='20']")
+        assert fresh.text_content("#tkInfo")=="20 daqiqada · 2 kishi" and "25 000" in fresh.text_content("#tkPrice")
         fresh.click("#sendAd")
+        fresh.locator(".ad-done",has_text="E’lon joylandi").wait_for()
         fresh.locator("#cards .card",has_text="Toshkent").wait_for()
         assert "25 000" in fresh.inner_text("#cards") and "2 kishi" in fresh.inner_text("#cards")
         # Switching to driver needs no approval and asks for the car details.
