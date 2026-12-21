@@ -26,7 +26,7 @@ async function startAuthenticatedApp(){
   qs("authMessage").textContent="Hisob tekshirilmoqda…";
   try{
     const ok=await verifyTelegramAuth();
-    if(!ok){qs("authMessage").textContent="Telegram orqali ilovani oching yoki internet va bot sozlamalarini tekshiring.";return;}
+    if(!ok)return;
     const account=TG_AUTH.binding;
     if(!account){
       qs("bindingForm").hidden=false;

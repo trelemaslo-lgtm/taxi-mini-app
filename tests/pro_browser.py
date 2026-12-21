@@ -31,6 +31,7 @@ with tempfile.TemporaryDirectory() as folder:
             path = ROOT / "frontend" / (u.path.lstrip("/") or "index.html")
             return r.fulfill(path=str(path))
         if u.path.startswith("/api/"):
+            assert u.hostname == "taxi-mini-app.onrender.com", u.hostname
             response = client.open(u.path + ("?"+u.query if u.query else ""), method=r.request.method,
                                    data=r.request.post_data, content_type="application/json",headers={"X-Telegram-Init-Data":r.request.headers.get("x-telegram-init-data","")})
             return r.fulfill(status=response.status_code, body=response.get_data(),
@@ -52,6 +53,16 @@ with tempfile.TemporaryDirectory() as folder:
             p.goto("https://test.local/")
             p.wait_for_timeout(1000)
             return p
+        token=os.environ.pop("TELEGRAM_BOT_TOKEN")
+        try:
+            unconfigured=page("client","123")
+            assert "bot tokeni sozlanmagan" in unconfigured.inner_text("#authMessage")
+            assert unconfigured.evaluate("TG_AUTH === null")
+        finally:
+            os.environ["TELEGRAM_BOT_TOKEN"]=token
+        unconfigured.click("#screen-auth button[onclick='startAuthenticatedApp()']")
+        unconfigured.wait_for_selector("#navCreate",state="visible",timeout=5000)
+        unconfigured.close()
         driver=page("driver","456")
         passenger=page("client","123")
         driver.click("#navCreate")
