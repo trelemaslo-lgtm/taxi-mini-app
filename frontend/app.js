@@ -13,7 +13,7 @@
 // ============================================================
 
 // =================== CONFIG ===================
-const API = "https://taxi-backend-5kl2.onrender.com";
+const API = "https://taxi-mini-app.onrender.com";
 const WS_URL = "wss://ws-server-jd2x.onrender.com/ws"; // change if needed
 
 const AUTO_DELETE_SECONDS = 60 * 60;
@@ -578,16 +578,26 @@ function applyTelegramUserToProfileForm(user){
 async function verifyTelegramAuth(){
   TG_AUTH=null;
   const initData=window.Telegram?.WebApp?.initData || "";
-  if(!initData)return false;
+  const fail=message=>{qs("authMessage").textContent=message;return false;};
+  if(!initData)return fail("Telegram ma’lumotlari kelmadi. Ilovani yopib, bot menyusidan qayta oching.");
+  const controller=new AbortController();
+  const timeout=setTimeout(()=>controller.abort(),90000);
+  const slow=setTimeout(()=>{qs("authMessage").textContent="Serverdan javob kutilmoqda. Birinchi ulanish bir daqiqadan ko‘proq vaqt olishi mumkin.";},6000);
   try{
     const res=await apiFetch(API+"/api/auth/telegram",{method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({initData}),signal:AbortSignal.timeout(75000)}); // a sleeping Render instance needs ~50s
-    const data=await res.json();
-    if(!res.ok || !data.ok)return false;
+      body:JSON.stringify({initData}),signal:controller.signal});
+    if(res.status===404)return fail("Kirish xizmati topilmadi (404). Administrator server manzilini tekshirishi kerak.");
+    const data=await res.json().catch(()=>null);
+    if(data?.error==="missing_bot_token")return fail("Serverda bot tokeni sozlanmagan. Administratorga murojaat qiling.");
+    if(data?.error==="stale_auth_data")return fail("Sessiya tugagan. Ilovani yopib, bot menyusidan qayta oching.");
+    if(res.status===401)return fail("Telegram imzosi tasdiqlanmadi. Bot menyusidan qayta oching. Xato takrorlansa, administratorga xabar bering.");
+    if(!res.ok || !data?.ok || !data.profile || !("binding" in data))return fail("Kirish xizmati kutilmagan javob berdi (HTTP "+res.status+"). Administratorga xabar bering.");
     TG_AUTH={...data.profile,is_admin:data.is_admin===true,binding:data.binding};
     checkAdmin();
     return true;
-  }catch{return false;}
+  }catch{
+    return fail(controller.signal.aborted?"Server vaqtida javob bermadi. Qayta tekshiring.":"Serverga ulanib bo‘lmadi. Internet aloqasini tekshiring.");
+  }finally{clearTimeout(timeout);clearTimeout(slow);}
 }
 
 function isTelegramWebApp(){
