@@ -3,11 +3,16 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
 import secrets
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+
+import requests
 
 import db
 
@@ -35,6 +40,9 @@ def init():
         CREATE TABLE IF NOT EXISTS safety_alerts (
           id TEXT PRIMARY KEY, order_id TEXT NOT NULL, actor_phone TEXT NOT NULL,
           message TEXT NOT NULL, created_at INTEGER NOT NULL, acknowledged_at INTEGER
+        );
+        CREATE TABLE IF NOT EXISTS telegram_notify (
+          telegram_id TEXT PRIMARY KEY, driver INTEGER NOT NULL, enabled INTEGER NOT NULL
         );
         """)
 
@@ -113,11 +121,24 @@ def bind_verified(tg, phone):
         return dict(conn.execute("SELECT * FROM account_bindings WHERE telegram_id=?", (tg,)).fetchone())
 
 
+def _ticket_signature(body):
+    key=hmac.new(os.environ["TELEGRAM_BOT_TOKEN"].strip().encode(),b"chat-ticket",hashlib.sha256).digest()
+    return hmac.new(key,body.encode(),hashlib.sha256).hexdigest()
+
+
 def ticket(phone):
-    secret = os.environ.get("WS_AUTH_SECRET","")
-    if len(secret)<32:return None
     body=base64.urlsafe_b64encode(json.dumps({"phone":phone,"exp":int(time.time())+120,"nonce":secrets.token_hex(16)},separators=(",",":")).encode()).decode()
-    return body+"."+hmac.new(secret.encode(),body.encode(),hashlib.sha256).hexdigest()
+    return body+"."+_ticket_signature(body)
+
+
+def check_ticket(value):
+    """The chat server asks this, so it needs no secret of its own."""
+    try:
+        body,signature=value.split(".",1)
+        if not hmac.compare_digest(signature.encode(),_ticket_signature(body).encode()):return None
+        data=json.loads(base64.urlsafe_b64decode(body))
+        return data if data["exp"]>time.time() else None
+    except (AttributeError,KeyError,ValueError):return None
 
 
 def create_ride(order_id, kind, details):
@@ -158,10 +179,75 @@ def start_ride(order_id, driver, pin):
         return "ok"
 
 
+_telegram=ThreadPoolExecutor(max_workers=4,thread_name_prefix="telegram")
+
+
+def deliver(chat_ids, text):
+    """Send in the background: a slow Telegram must not slow the app down."""
+    for chat_id in chat_ids:
+        _telegram.submit(_send,chat_id,text)
+
+
+def _send(chat_id, text):
+    url=f"https://api.telegram.org/bot{os.environ.get('TELEGRAM_BOT_TOKEN','').strip()}/sendMessage"
+    app_url=os.environ.get("FRONTEND_URL","https://taxi-frontend-j5s5.onrender.com/")
+    message={"chat_id":chat_id,"text":text,"link_preview_options":{"is_disabled":True},
+             "reply_markup":{"inline_keyboard":[[{"text":"Ilovani ochish","web_app":{"url":app_url}}]]}}
+    for _ in range(2):
+        try:
+            r=requests.post(url,json=message,timeout=10)
+            if r.status_code==429:   # Telegram asks to slow down
+                time.sleep(min(int(r.json()["parameters"]["retry_after"]),30))
+                continue
+            if not r.ok and r.status_code!=403:   # 403: the user has not allowed the bot to write
+                logging.warning("Telegram refused a message: HTTP %s",r.status_code)
+        except (requests.RequestException,KeyError,ValueError) as e:
+            logging.warning("Telegram message failed: %s",type(e).__name__)   # the full error contains the token
+        return
+
+
+def set_notify(tg, driver, enabled):
+    with db.get_conn() as conn:
+        conn.execute("INSERT OR REPLACE INTO telegram_notify VALUES(?,?,?)",(tg,int(driver),int(enabled)))
+
+
 def notify(conn, phone, title, body):
     if phone:
         conn.execute("INSERT INTO notifications(id,user_phone,title,body,read,created_at) VALUES(?,?,?,?,0,?)",
                      (uuid.uuid4().hex,phone,title,body,db.now_ts()))
+        deliver([r["telegram_id"] for r in conn.execute("""SELECT a.telegram_id FROM account_bindings a
+            LEFT JOIN telegram_notify n ON n.telegram_id=a.telegram_id
+            WHERE a.phone=? AND COALESCE(n.enabled,1)=1""",(phone,))],f"{title}\n{body}")
+
+
+def route_text(from_place, to_place):
+    """User-typed places, without anything Telegram would turn into a link or a mention."""
+    return " → ".join(re.sub(r"[./:@\s]+"," ",str(p)).strip()[:60] for p in (from_place,to_place))
+
+
+def time_text(value):
+    try:return datetime.fromisoformat(value).strftime("%d.%m %H:%M")
+    except ValueError:return ""
+
+
+def money_text(value):
+    return f"{int(value):,} so‘m".replace(",","\u00a0")
+
+
+def announce_order(order):
+    """Tell every free driver about a new request; one passenger can't use this to flood them."""
+    with db.get_conn() as conn:
+        recent=conn.execute("SELECT COUNT(*) c FROM ride_orders WHERE client_phone=? AND created_at>?",
+                            (order["client_phone"],db.now_ts()-600)).fetchone()["c"]
+        if recent>3:return
+        drivers=[r["telegram_id"] for r in conn.execute("""SELECT n.telegram_id FROM telegram_notify n
+            JOIN account_bindings a ON a.telegram_id=n.telegram_id
+            LEFT JOIN driver_profiles d ON d.phone=a.phone
+            WHERE n.driver=1 AND n.enabled=1 AND a.driver_allowed=1 AND a.phone<>?
+            AND COALESCE(d.available,1)=1""",(order["client_phone"],))]
+    details=[time_text(order["ride_time"]),f"{order['people_count']} kishi"]
+    if order["desired_price"]:details.append(money_text(order["desired_price"]))
+    deliver(drivers,f"Yangi buyurtma\n{route_text(order['from'],order['to'])}\n"+" · ".join(filter(None,details)))
 
 
 def location(order_id, phone, data):

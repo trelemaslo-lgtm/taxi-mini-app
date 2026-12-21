@@ -17,7 +17,7 @@ class OrderTests(unittest.TestCase):
         from app import app
         db.init_db()
         self.client = app.test_client()
-        env=patch.dict("os.environ",{"TELEGRAM_BOT_TOKEN":"test-token","ADMIN_TELEGRAM_IDS":"10","WS_AUTH_SECRET":"x"*40})
+        env=patch.dict("os.environ",{"TELEGRAM_BOT_TOKEN":"test-token","ADMIN_TELEGRAM_IDS":"10"})
         env.start();self.addCleanup(env.stop)
         with db.get_conn() as conn:
             for uid,phone in [(1,"123"),(2,"456"),(3,"789")]:
@@ -314,5 +314,54 @@ class OrderTests(unittest.TestCase):
         self.assertEqual(rate(ride("on_the_way"),"123",1).status_code,409)
         for bad in (0,6,"5",4.5,True,None):
             self.assertEqual(rate(first,"123",bad).status_code,400)
+        # ready-made comments: each side has its own list, and rating again replaces them
+        tag=lambda who,tags:self.post(f"/api/orders/{first}/rate",{"actor_phone":who,"rating":3,"tags":tags}).status_code
+        self.assertEqual([tag("123",["late"]),tag("123",["polite","clean"]),tag("456",["rude"])],[200,200,200])
+        for bad in (["rude"],["<b>"],"clean",[1]):
+            self.assertEqual(tag("123",bad),400)
+        self.assertEqual((stats("456",2)["tags"],stats("123",1)["tags"]),({"clean":1,"polite":1},{"rude":1}))
         mine=self.client.get("/api/orders?role=client&phone=123",headers=auth_headers(1)).json
+        self.assertEqual({o["id"]:o["my_tags"] for o in mine}[first],["clean","polite"])
         self.assertEqual({o["id"]:o["my_rating"] for o in mine}[first],3)
+
+    def test_telegram_messages(self):
+        sent=[]
+        prefs=lambda uid,**kw:self.client.post("/api/account/notify",json=kw,headers=auth_headers(uid)).status_code
+        with patch.object(smart,"deliver",lambda chats,text:sent.extend((c,text) for c in chats)):
+            def got():
+                rows=[(c,t.split("\n")[0]) for c,t in sent];sent.clear();return rows
+            self.submit(2)
+            self.assertEqual(got(),[])                          # nobody works as a driver yet
+            self.assertEqual([prefs(u,driver=True,enabled=True) for u in (1,2,3)],[200]*3)
+            self.assertEqual(prefs(2,driver="yes",enabled=True),400)
+            oid=self.submit(2,"evil.com/x @spam").json["order"]["id"]
+            self.assertEqual({c for c,_ in sent},{"2","3"})     # all drivers except the passenger
+            self.assertIn("Samarqand → evil com x spam\n01.01 10:00 · 2 kishi",sent[0][1])
+            self.assertNotIn("123",sent[0][1])                  # the phone stays private
+            got()
+            self.post(f"/api/orders/{oid}/respond",{"driver_phone":"456","action":"accept","offer_price":"25000"})
+            self.assertIn("25\u00a0000 so‘m",sent[0][1])
+            self.assertEqual(got(),[("1","Narx taklifi")])
+            self.post(f"/api/orders/{oid}/offer",{"client_phone":"123","accept":True})
+            self.assertEqual(got(),[("2","Safar tasdiqlandi")])
+            self.post("/api/bookings",{"client_phone":"123","driver_phone":"456","booking_time":"2030-01-01T10:00","seats":1})
+            self.assertEqual(got(),[("2","Yangi bron")])
+            prefs(3,driver=True,enabled=False)                  # switched off in settings
+            self.client.post("/api/drivers/456/availability",json={"busy":True},headers=auth_headers(2))
+            self.submit(1)
+            self.assertEqual(got(),[])
+            prefs(3,driver=True,enabled=True)
+            self.submit(1)
+            self.assertEqual(got(),[])                          # the 4th request in 10 minutes is not broadcast
+
+    def test_telegram_sending(self):
+        class Reply:
+            def __init__(self,code):self.status_code=code;self.ok=code==200
+            def json(self):return {"parameters":{"retry_after":3}}
+        with patch.object(smart.time,"sleep") as sleep, patch.object(smart.requests,"post",side_effect=[Reply(429),Reply(200)]) as post:
+            smart._send("5","salom")
+        self.assertEqual((post.call_count,sleep.call_args.args),(2,(3,)))
+        self.assertEqual((post.call_args.kwargs["json"]["chat_id"],post.call_args.kwargs["json"]["text"]),("5","salom"))
+        with patch.object(smart.requests,"post",side_effect=smart.requests.ConnectionError("/bottest-token/")), self.assertLogs() as logs:
+            smart._send("5","salom")
+        self.assertNotIn("test-token",str(logs.output))

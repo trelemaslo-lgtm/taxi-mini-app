@@ -1,10 +1,14 @@
 import importlib.util
 import os
+import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
+from werkzeug.serving import make_server
+import db
 import smart
 
 
@@ -13,12 +17,23 @@ class ChatTests(unittest.TestCase):
         path=Path(__file__).resolve().parents[1]/"ws-server"/"app.py"
         spec=importlib.util.spec_from_file_location("smart_chat",path)
         module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
-        with patch.dict(os.environ,{"WS_AUTH_SECRET":"x"*40}):
+        folder=tempfile.TemporaryDirectory();self.addCleanup(folder.cleanup)
+        database=patch.object(db,"DB_PATH",folder.name+"/chat.db");database.start();self.addCleanup(database.stop)
+        from app import app
+        backend=make_server("127.0.0.1",0,app,threaded=True)   # the chat server checks tickets over real HTTP
+        threading.Thread(target=backend.serve_forever,daemon=True).start()
+        self.addCleanup(backend.server_close);self.addCleanup(backend.shutdown)
+        with patch.dict(os.environ,{"TELEGRAM_BOT_TOKEN":"test-token"}), \
+             patch.object(module,"BACKEND_URL",f"http://127.0.0.1:{backend.server_port}"):
             client=TestClient(module.app)
-            with client.websocket_connect("/ws?uid=123") as ws:
-                ws.send_json({"type":"auth","ticket":"fake"})
-                with self.assertRaises(WebSocketDisconnect):ws.receive_json()
+            def rejected(ticket):
+                with client.websocket_connect("/ws?uid=123") as ws:
+                    ws.send_json({"type":"auth","ticket":ticket})
+                    with self.assertRaises(WebSocketDisconnect):ws.receive_json()
             ticket=smart.ticket("123")
+            with patch.object(smart.time,"time",return_value=1):expired=smart.ticket("123")
+            for bad in ("fake","fake.fake","\u0451.\u0451",ticket[:-1]+("0" if ticket[-1]!="0" else "1"),expired,None,5):
+                rejected(bad)
             with client.websocket_connect("/ws") as first:
                 first.send_json({"type":"auth","ticket":ticket})
                 self.assertEqual(first.receive_json()["uid"],"123")
@@ -30,6 +45,4 @@ class ChatTests(unittest.TestCase):
                     self.assertTrue(first.receive_json()["delivered"])
                 first.send_json({"type":"message","to":"456","text":"offline"})
                 self.assertFalse(first.receive_json()["delivered"])
-            with client.websocket_connect("/ws") as ws:
-                ws.send_json({"type":"auth","ticket":ticket})
-                with self.assertRaises(WebSocketDisconnect):ws.receive_json()
+            rejected(ticket)   # already used

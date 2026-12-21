@@ -345,6 +345,10 @@ const SFX_NOTES = {
   err:   [[523.3, 0, .28, .10], [392, .12, .45, .10]],
   notif: [[1174.7, 0, .30, .08], [1568, .13, .65, .07]],
   swipe: [[587.3, 0, .07, .022]],
+  pick:  [[659.3, 0, .18, .07]],
+  swap:  [[587.3, 0, .14, .06], [880, .08, .22, .06]],
+  send:  [[392, 0, .14, .06], [587.3, .07, .20, .06]],
+  publish: [[523.3, 0, .30, .08], [659.3, .09, .32, .08], [784, .18, .36, .08], [1046.5, .28, .90, .09]],
 };
 // quiet overtones that fade first make a plain tone sound like struck wood: [ratio, volume, length]
 const SFX_PARTIALS = [[1, 1, 1], [2, .18, .5], [4, .10, .22]];
@@ -353,7 +357,7 @@ function stopSfx(){
   sfxOut?.gain.setTargetAtTime(0, audioCtx.currentTime, 0.015); // short fade, no click
   sfxOut = null;
 }
-function playSfx(name){
+function playSfx(name, pitch=1){
   if(!SFX_ENABLED) return;
   unlockAudio();
   const ctx = audioCtx;
@@ -367,7 +371,7 @@ function playSfx(name){
         const at = ctx.currentTime + start, end = at + dur*length;
         const o = ctx.createOscillator(), g = ctx.createGain();
         o.type = "sine";
-        o.frequency.setValueAtTime(freq*ratio, at);
+        o.frequency.setValueAtTime(freq*ratio*pitch, at);
         g.gain.setValueAtTime(0, at);
         g.gain.linearRampToValueAtTime(volume*level, at + 0.006);
         g.gain.exponentialRampToValueAtTime(0.0001, end);
@@ -384,6 +388,24 @@ function playSfx(name){
     ctx.resume()?.then(()=>{ if(ctx.state === "running" && Date.now()-asked < 400) play(); }).catch(()=>{});
   }catch(e){}
 }
+
+// =================== PRESS FEEDBACK ===================
+// Every button answers a press with a small bounce and a soft tap; a handler that
+// plays its own sound replaces the tap, because the newest sound wins.
+const calmMotion = matchMedia("(prefers-reduced-motion: reduce)");
+document.addEventListener("pointerdown", e => {
+  const button = e.target.closest?.("button");
+  if(!button || button.disabled || calmMotion.matches || !button.animate) return;
+  button.animate({ scale: ["1", ".94", "1.03", "1"] }, { duration: 340, easing: "ease-out" });
+  if(!button.matches(".btn,.ad-opt")) return;
+  const box = button.getBoundingClientRect(), wave = document.createElement("span");
+  wave.className = "ripple";
+  wave.style.left = e.clientX - box.left + "px";
+  wave.style.top = e.clientY - box.top + "px";
+  button.append(wave);
+  setTimeout(() => wave.remove(), 600);
+}, { passive: true });
+document.addEventListener("click", e => { if(e.target.closest?.("button")) playSfx("tap"); }, true);
 
 function triggerHaptic(kind="light"){
   if(!HAPTIC_ENABLED) return;
@@ -437,7 +459,6 @@ function showScreen(id){
   document.body.dataset.screen = id;
   window.scrollTo({ top: 0, behavior: "instant" in window ? "instant" : "auto" });
   updateTelegramBackButton();
-  updateTelegramMainButton();
 }
 
 function updateHeroName(){
@@ -514,7 +535,6 @@ window.openSheet = id => {
   sheet.querySelector(".sheet-body").scrollTop = 0;
   sheet.querySelector(".sheet-head button")?.focus({preventScroll:true});
   updateTelegramBackButton();
-  updateTelegramMainButton();
 };
 window.closeSheet = id => {
   if(!qs(id)?.classList.contains("open")) return;
@@ -524,7 +544,6 @@ window.closeSheet = id => {
   document.body.classList.remove("modal-open");
   sheetOpener?.focus({preventScroll:true});
   updateTelegramBackButton();
-  updateTelegramMainButton();
 };
 document.addEventListener("keydown", event => {
   const sheet = document.querySelector(".sheet-wrap.open");
@@ -635,33 +654,6 @@ function updateTelegramBackButton(){
   }catch(e){}
 }
 
-function updateTelegramMainButton(){
-  if(!isTelegramWebApp()) return;
-  try{
-    const mb = Telegram.WebApp.MainButton;
-    const activeScreen = document.querySelector('.screen.active')?.id || '';
-    const openCreate = qs("createAdSheet")?.classList.contains("open");
-
-    // always detach first so handlers never stack up
-    mb.offClick(window.publishAd);
-    mb.offClick(window.__openCreateAdSheet);
-    mb.setParams?.({ color: "#FFB21F", text_color: "#1A1300" });
-
-    // Only the create-ad sheet uses Telegram's native MainButton; on the home
-    // screen our own floating "+" button already does that job.
-    if(openCreate){
-      mb.setText("E’lon berish");
-      mb.show();
-      mb.enable();
-      mb.onClick(window.publishAd);
-      return;
-    }
-    mb.hide();
-  }catch(e){}
-}
-
-window.__openCreateAdSheet = ()=> openSheet("createAdSheet");
-
 window.tgToggleExpand = ()=>{
   if(!isTelegramWebApp()) return toast("Telegram not detected", true);
   try{
@@ -717,6 +709,7 @@ window.selectRole = (role)=>{
   const p = getProfile();
   if(p && p.name && p.phone){
     setProfile({ ...p, role });
+    syncTelegramNotify();
     toast(role === "driver" ? "Rol: haydovchi" : "Rol: yo‘lovchi");
     nav("home");
     renderProfileView();
@@ -842,6 +835,7 @@ window.saveProfile = async ()=>{
   checkAdmin();
   // nav("home") already loads the feed; don't load it twice
   nav("home");
+  syncTelegramNotify();
   renderProfileView();
 };
 
@@ -955,8 +949,12 @@ function initToggles(){
   const hapticToggle = qs("hapticToggle");
 
   if(notifyToggle){
-    notifyToggle.checked = localStorage.getItem("notify")==="1";
-    notifyToggle.onchange = ()=> localStorage.setItem("notify", notifyToggle.checked ? "1" : "0");
+    notifyToggle.checked = localStorage.getItem("notify")!=="0";
+    notifyToggle.onchange = ()=>{
+      localStorage.setItem("notify", notifyToggle.checked ? "1" : "0");
+      localStorage.removeItem("notifyAsked");
+      syncTelegramNotify();
+    };
   }
 
   if(sfxToggle){
@@ -1170,7 +1168,7 @@ function renderCard(ad, geo){
 
   const avatarStyle = ad.photo ? `style="background-image:url('${escapeHtml(ad.photo)}')"` : "";
   const isDriver = ad.role === "driver";
-  const typeLabel = (ad.type==="now") ? "Hozir" : (ad.type==="20" ? "20 daqiqada" : "Odam to‘lsa");
+  const typeLabel = AD_TYPES[ad.type] || AD_TYPES.fill;
   const typeIcon = (ad.type==="now") ? "zap" : "clock";
   const lat = Number(ad.lat), lng = Number(ad.lng);
   const hasGeo = Number.isFinite(lat) && Number.isFinite(lng) && lat && lng;
@@ -1256,6 +1254,8 @@ function openAdDetail(ad){
   action.className = "btn primary full lg";
   action.innerHTML = driver ? ICON("calendar") + " Haydovchini bron qilish" : ICON("route") + " Shu yo‘nalishda e’lon berish";
   action.onclick = () => driver ? prefillBooking(ad) : fillRoute(ad, "ad");
+  const tags = tagSummary(ad.tags);
+  if(tags.children.length) body.append(tags);
   body.append(action);
   openSheet("detailSheet");
 }
@@ -1304,6 +1304,7 @@ async function connectWs(){
     return;
   }
   wsConnecting=true;
+  qs("typingLine").innerText="Ulanmoqda… Birinchi ulanish bir daqiqagacha cho‘zilishi mumkin.";
   try{
     const res=await apiFetch(API+"/api/chat/ticket",{method:"POST"});
     if(!res.ok)throw Error("chat_not_configured");
@@ -1313,7 +1314,7 @@ async function connectWs(){
     ws.onmessage = (ev)=>{
       try{
         const msg = JSON.parse(ev.data);
-        if(msg.type==="hello"){wsConnected=true;resetChatReconnect();}
+        if(msg.type==="hello"){wsConnected=true;qs("typingLine").innerText="";resetChatReconnect();}
         else if(msg.type==="sent_ack"&&!msg.delivered)toast("Qabul qiluvchi oflayn. Xabar yetkazilmadi",true);
         else handleWs(msg);
       }catch(e){}
@@ -1328,6 +1329,7 @@ async function connectWs(){
       if(ws === socket) wsConnected = false;
     };
   }catch(e){
+    qs("typingLine").innerText="";
     toast("Chat ulanishi mavjud emas",true);
   }finally{wsConnecting=false;}
 }
@@ -1350,7 +1352,7 @@ function handleWs(msg){
   if(msg.type==="typing" && sender===currentChatPeer){
     const line = qs("typingLine");
     if(!line) return;
-    line.innerText = "typing...";
+    line.innerText = "yozmoqda…";
     clearTimeout(typingTimer);
     typingTimer = setTimeout(()=> { line.innerText=""; }, 900);
     return;
@@ -1483,6 +1485,53 @@ function parsePrice(value){
   const n = Number(s);
   return /^\d+$/.test(s) && n > 0 && Number.isSafeInteger(n) ? n : null;
 }
+const AD_TYPES = { now: "Hozir", "20": "20 daqiqada", fill: "Odam to‘lsa" };
+// The ticket on top of the form shows the ad as it is being filled in.
+function paintAdForm(){
+  const driver = getProfile()?.role === "driver";
+  const type = qs("ad-type").value, seats = Number(qs("ad-seats").value), price = parsePrice(qs("ad-price").value);
+  qs("tkFrom").textContent = qs("ad-from").value.trim() || "Qayerdan";
+  qs("tkTo").textContent = qs("ad-to").value.trim() || "Qayerga";
+  qs("tkInfo").textContent = AD_TYPES[type] + (seats ? ` · ${seats} ${driver ? "joy" : "kishi"}` : "");
+  qs("tkPrice").textContent = price ? moneyPretty(price) + " so‘m" : "Narx";
+  qs("adTypes").querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.type === type)));
+  qs("adSeats").querySelectorAll("button").forEach(b => {
+    b.setAttribute("aria-pressed", String(Number(b.dataset.n) === seats));
+    b.disabled = driver && qs("seatLayoutEnabled").checked; // counted from the seat map then
+  });
+  qs("adPrices").querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(Number(b.dataset.price) === price)));
+}
+function initAdForm(){
+  const choose = (field, value, pitch) => {
+    qs(field).value = value;
+    paintAdForm();
+    playSfx("pick", pitch);
+    triggerHaptic("light");
+  };
+  const scale = [1, 1.125, 1.26, 1.5]; // each next choice sounds a step higher
+  qs("adTypes").querySelectorAll("button").forEach((b,i) => b.onclick = () => choose("ad-type", b.dataset.type, scale[i]));
+  qs("adSeats").querySelectorAll("button").forEach((b,i) => b.onclick = () => choose("ad-seats", b.dataset.n, scale[i]));
+  qs("adPrices").querySelectorAll("button").forEach((b,i) => b.onclick = () => choose("ad-price", b.dataset.price, scale[i]));
+  qs("createAdSheet").querySelectorAll("[data-step]").forEach(b => b.onclick = () => {
+    const step = Number(b.dataset.step);
+    choose("ad-price", Math.max(1000, (parsePrice(qs("ad-price").value) || 0) + step), step > 0 ? 1.26 : .84);
+  });
+  for(const id of ["ad-from","ad-to","ad-price"]) qs(id).addEventListener("input", paintAdForm);
+}
+function celebrateAd(from, to){
+  document.querySelector(".ad-done")?.remove();
+  const el = document.createElement("div");
+  el.className = "ad-done";
+  el.setAttribute("role", "status");
+  el.innerHTML = `<div class="ad-done-card">
+    <svg class="ad-done-mark" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="28"/><path d="m20 33 8.5 8.5L45 24"/></svg>
+    ${Array.from({length:12}, (_,i) => `<i style="--a:${i*30}deg"></i>`).join("")}
+    <div class="strong">E’lon joylandi</div><div class="muted small">${escapeHtml(from)} → ${escapeHtml(to)}</div></div>`;
+  document.body.append(el);
+  playSfx("publish");
+  triggerHaptic("success");
+  setTimeout(() => el.remove(), 2000);
+}
 const AD_ERRORS = {
   driver_approval_required: "Admin bu hisobda haydovchi rolini yopgan",
   phone_approval_required: "Hisobni qayta tasdiqlang. E’lon matni saqlanib turadi.",
@@ -1490,7 +1539,7 @@ const AD_ERRORS = {
   telegram_auth_required: "Sessiya tugagan. Ilovani Telegram’dan qayta oching.",
 };
 window.publishAd = async ()=>{
-  playSfx("tap");
+  playSfx("send");
   const profile = getProfile();
   if(!profile){
     toast("❗ Profile yo‘q", true);
@@ -1518,6 +1567,7 @@ window.publishAd = async ()=>{
   const submit = qs("sendAd");
   if(submit.disabled) return;
   submit.disabled = true;
+  submit.classList.add("sending");
 
   const geoEnabled = qs("geoToggle")?.checked;
   const geo = geoEnabled ? getGeo() : null;
@@ -1547,7 +1597,7 @@ window.publishAd = async ()=>{
     if(!r.ok) return toast(AD_ERRORS[j.error] || "E’lon joylanmadi. Ma’lumotlarni tekshirib, qayta urining.", true);
 
     closeSheet("createAdSheet");
-    toast("✅ E’lon joylandi");
+    celebrateAd(from, to);
     qs("ad-from").value="";
     qs("ad-to").value="";
     qs("ad-price").value="";
@@ -1561,7 +1611,7 @@ window.publishAd = async ()=>{
     renderMyAds();
   }catch(e){
     toast("Serverga ulanib bo‘lmadi. Qayta urinib ko‘ring.", true);
-  }finally{ submit.disabled = false; }
+  }finally{ submit.disabled = false; submit.classList.remove("sending"); }
 };
 
 // =================== MY ADS ===================
@@ -1642,6 +1692,7 @@ async function renderProfileView(){
     qs("pv-points").textContent = String(points);
     qs("pv-rating").textContent = j.ratings_count ? Number(j.rating).toFixed(1) : "—";
     qs("pv-rating-label").textContent = j.ratings_count ? `Reyting · ${j.ratings_count} baho` : "Hali baho yo‘q";
+    qs("pv-tags").replaceChildren(...tagSummary(j.tags).children);
   }catch(e){
     qs("pv-points").textContent = "0";
     qs("pv-rating").textContent = "—";
@@ -2220,6 +2271,24 @@ window.loadOrders = async ()=>{
   }
 };
 
+// Keys are checked by the server (REVIEW_TAGS in db.py).
+const RATE_TAGS = { clean:"Toza mashina", ontime:"Vaqtida keldi", polite:"Xushmuomala", careful:"Ehtiyotkor haydadi",
+  late:"Kech keldi", reckless:"Qo‘pol haydadi", rude:"Qo‘pol muomala" };
+const TAGS_FOR = { driver: ["clean","ontime","polite","careful","late","reckless"], client: ["ontime","polite","late","rude"] };
+const BAD_TAGS = new Set(["late","reckless","rude"]);
+function tagSummary(tags){
+  const box = document.createElement("div");
+  box.className = "tag-row";
+  for(const [key,count] of Object.entries(tags || {}).sort((a,b) => b[1]-a[1])){
+    if(!RATE_TAGS[key]) continue;
+    const chip = document.createElement("span");
+    chip.className = "badge " + (BAD_TAGS.has(key) ? "bad" : "ok");
+    chip.textContent = `${RATE_TAGS[key]} · ${count}`;
+    box.append(chip);
+  }
+  return box;
+}
+
 function rideStars(order, byClient){
   const box = document.createElement("div");
   box.className = "ride-stars";
@@ -2227,36 +2296,59 @@ function rideStars(order, byClient){
   title.className = "muted small";
   const who = byClient ? "Haydovchi" : "Yo‘lovchi";
   const row = document.createElement("div");
+  row.className = "star-row";
+  const tagRow = document.createElement("div");
+  tagRow.className = "tag-row";
+  const save = async (rating, tags) => {
+    const buttons = box.querySelectorAll("button");
+    buttons.forEach(b => b.disabled = true);
+    try{
+      const r = await apiFetch(API + `/api/orders/${encodeURIComponent(order.id)}/rate`, {
+        method:"POST",
+        headers:{"Content-Type":"application/json"},
+        body: JSON.stringify({ actor_phone: getProfile()?.phone, rating, tags })
+      });
+      if(!r.ok) throw new Error("rate_fail");
+      order.my_rating = rating;
+      order.my_tags = tags;
+      loadAds(); // cards show the new average
+      return true;
+    }catch(e){
+      toast("Baho saqlanmadi. Qayta urinib ko‘ring.", true);
+    }finally{
+      buttons.forEach(b => b.disabled = false);
+      paint(order.my_rating || 0);
+    }
+  };
   const paint = n => {
     title.textContent = n ? `${who}ga bahoyingiz: ${n}` : `${who}ni baholang`;
     [...row.children].forEach((b,i)=>{ b.classList.toggle("on", i < n); b.setAttribute("aria-pressed", String(i+1 === n)); });
+    tagRow.hidden = !n; // comments come after the stars
+    [...tagRow.children].forEach(b => b.setAttribute("aria-pressed", String((order.my_tags || []).includes(b.dataset.tag))));
   };
   for(let n=1; n<=5; n++){
     const star = document.createElement("button");
     star.innerHTML = ICON("star");
     star.setAttribute("aria-label", `${n} yulduz`);
     star.onclick = async ()=>{
-      const buttons = [...row.children];
-      buttons.forEach(b => b.disabled = true);
-      try{
-        const r = await apiFetch(API + `/api/orders/${encodeURIComponent(order.id)}/rate`, {
-          method:"POST",
-          headers:{"Content-Type":"application/json"},
-          body: JSON.stringify({ actor_phone: getProfile()?.phone, rating: n })
-        });
-        if(!r.ok) throw new Error("rate_fail");
-        order.my_rating = n;
-        toast("Rahmat! Bahoyingiz saqlandi");
-        loadAds(); // cards show the new average
-      }catch(e){
-        toast("Baho saqlanmadi. Qayta urinib ko‘ring.", true);
-      }
-      buttons.forEach(b => b.disabled = false);
-      paint(order.my_rating || 0);
+      playSfx("pick", 1 + (n-1)*.125);
+      if(await save(n, order.my_tags || [])) toast("Rahmat! Bahoyingiz saqlandi");
     };
     row.append(star);
   }
-  box.append(title, row);
+  for(const key of TAGS_FOR[byClient ? "driver" : "client"]){
+    const tag = document.createElement("button");
+    tag.className = "ad-opt tag" + (BAD_TAGS.has(key) ? " bad" : "");
+    tag.dataset.tag = key;
+    tag.textContent = RATE_TAGS[key];
+    tag.onclick = ()=>{
+      const mine = order.my_tags || [], on = !mine.includes(key);
+      playSfx("pick", on ? 1.26 : .84);
+      save(order.my_rating, on ? [...mine, key] : mine.filter(k => k !== key));
+    };
+    tagRow.append(tag);
+  }
+  box.append(title, row, tagRow);
   paint(order.my_rating || 0);
   return box;
 }
@@ -2600,6 +2692,7 @@ document.addEventListener("DOMContentLoaded", async ()=>{
   initRideTools();
   initPro();
   initToggles();
+  initAdForm();
   checkAdmin();
   updateHeroName();
   renderCarGallery();
@@ -2653,6 +2746,9 @@ function initRideTools(){
     swap.innerHTML = ICON("sort");
     swap.onclick = () => {
       [from.value,to.value] = [to.value,from.value];
+      if(prefix === "ad") paintAdForm();
+      if(!calmMotion.matches) swap.animate?.({ rotate: ["0deg", "180deg"] }, { duration: 380, easing: "cubic-bezier(.34,1.4,.5,1)" });
+      playSfx("swap");
       triggerHaptic("light");
     };
     from.closest(".route-input").append(swap);

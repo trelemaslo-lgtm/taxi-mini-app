@@ -504,13 +504,19 @@ def get_user_stats(phone: str) -> Dict[str, Any]:
     row = cur.execute("SELECT * FROM user_stats WHERE phone=?", (phone,)).fetchone()
     # reviews.driver_phone holds whoever was rated, driver or passenger
     rev = cur.execute("SELECT AVG(rating) a, COUNT(*) c FROM reviews WHERE driver_phone=?", (phone,)).fetchone()
+    comments = cur.execute("SELECT comment FROM reviews WHERE driver_phone=? AND order_id IS NOT NULL AND comment<>''", (phone,)).fetchall()
+    tags = {}
+    for r in comments:
+        for tag in r["comment"].split(","):
+            tags[tag] = tags.get(tag, 0) + 1
     conn.close()
     return {
         "phone": phone,
         "points": row["points"],
         "likes_count": row["likes_count"],
         "rating": round(rev["a"], 2) if rev["c"] else None,
-        "ratings_count": rev["c"]
+        "ratings_count": rev["c"],
+        "tags": tags
     }
 
 
@@ -855,7 +861,7 @@ def change_order(order_id, where, args, updates, values, event, actor, payload="
     try:
         with conn:
             conn.execute("BEGIN IMMEDIATE")
-            before=conn.execute("SELECT client_phone,driver_phone FROM ride_orders WHERE id=?", (order_id,)).fetchone()
+            before=conn.execute("SELECT client_phone,driver_phone,from_place,to_place FROM ride_orders WHERE id=?", (order_id,)).fetchone()
             cur = conn.execute(
                 f"UPDATE ride_orders SET {updates}, updated_at=? WHERE id=? AND ({where})",
                 (*values, now_ts(), order_id, *args))
@@ -866,10 +872,17 @@ def change_order(order_id, where, args, updates, values, event, actor, payload="
                 (order_id,event,actor,payload,now_ts()))
             if event in ("offered","accepted","offer_declined","done","canceled"):
                 import smart
-                after=conn.execute("SELECT client_phone,driver_phone FROM ride_orders WHERE id=?", (order_id,)).fetchone()
+                after=conn.execute("SELECT client_phone,driver_phone,offer_price FROM ride_orders WHERE id=?", (order_id,)).fetchone()
                 other=after["client_phone"] if actor!=after["client_phone"] else (after["driver_phone"] or before["driver_phone"])
                 titles={"offered":"Narx taklifi","accepted":"Safar tasdiqlandi","offer_declined":"Taklif rad etildi","done":"Safar yakunlandi","canceled":"Safar bekor qilindi"}
-                smart.notify(conn,other,titles[event],"Safarlarim bo‘limida safarga baho bering." if event=="done" else "Safarlarim bo‘limini tekshiring.")
+                route=smart.route_text(before["from_place"],before["to_place"])
+                if event=="offered":
+                    text=f"{route}: {smart.money_text(after['offer_price'])}. Safarlarim bo‘limida qabul qiling yoki rad eting."
+                elif event=="done":
+                    text=f"{route}. Safarlarim bo‘limida safarga baho bering."
+                else:
+                    text=f"{route}. Safarlarim bo‘limini tekshiring."
+                smart.notify(conn,other,titles[event],text)
             if event in ("done","canceled"):
                 conn.execute("DELETE FROM ride_locations WHERE order_id=?", (order_id,))
     finally:
@@ -991,27 +1004,36 @@ def recalc_driver_level_and_trust(phone: str) -> Dict[str, Any]:
     return get_driver_profile(phone)
 
 
-def rate_order(order_id: str, actor_phone: str, rating: int) -> Optional[Dict[str, Any]]:
+# Ready-made comments, by who is being rated. The app holds their wording (RATE_TAGS).
+REVIEW_TAGS = {"driver": ("clean", "ontime", "polite", "careful", "late", "reckless"),
+               "client": ("ontime", "polite", "late", "rude")}
+
+
+def rate_order(order_id: str, actor_phone: str, rating: int, tags=()) -> Optional[Dict[str, Any]]:
     """The two people of a finished ride rate each other, once per ride (rating again replaces it)."""
     order = get_order(order_id)
     if not order or order["status"] != "done" or actor_phone not in (order["client_phone"], order["driver_phone"]):
         return None
     by_client = actor_phone == order["client_phone"]
     rated = order["driver_phone"] if by_client else order["client_phone"]
+    known = REVIEW_TAGS["driver" if by_client else "client"]
+    if not set(tags) <= set(known):
+        raise ValueError("invalid_tags")
+    comment = ",".join(t for t in known if t in tags)
     with get_conn() as conn:
         conn.execute("BEGIN IMMEDIATE")
         conn.execute("DELETE FROM reviews WHERE order_id=? AND reviewer_phone=?", (order_id, actor_phone))
-        conn.execute("INSERT INTO reviews (id, driver_phone, reviewer_phone, rating, created_at, order_id) VALUES (?,?,?,?,?,?)",
-                     (f"rev_{uuid.uuid4().hex}", rated, actor_phone, rating, now_ts(), order_id))
+        conn.execute("INSERT INTO reviews (id, driver_phone, reviewer_phone, rating, comment, created_at, order_id) VALUES (?,?,?,?,?,?,?)",
+                     (f"rev_{uuid.uuid4().hex}", rated, actor_phone, rating, comment, now_ts(), order_id))
     if by_client:
         recalc_driver_level_and_trust(rated)
     return get_user_stats(rated)
 
 
-def ratings_given(phone: str) -> Dict[str, int]:
+def ratings_given(phone: str) -> Dict[str, Any]:
     with get_conn() as conn:
-        return {r["order_id"]: r["rating"] for r in
-                conn.execute("SELECT order_id, rating FROM reviews WHERE reviewer_phone=? AND order_id IS NOT NULL", (phone,))}
+        return {r["order_id"]: (r["rating"], r["comment"].split(",") if r["comment"] else []) for r in
+                conn.execute("SELECT order_id, rating, comment FROM reviews WHERE reviewer_phone=? AND order_id IS NOT NULL", (phone,))}
 
 
 def list_reviews(driver_phone: str) -> List[Dict[str, Any]]:
@@ -1131,6 +1153,9 @@ def create_booking(ad_id: str, client_phone: str, driver_phone: str, booking_tim
                 VALUES (?,?,?,?,?,?,?,?,?)
             """, (bid,ad_id,client_phone,driver_phone,booking_time,seats,"pending",now_ts(),
                   json.dumps(selected) if selected is not None else None))
+            import smart
+            smart.notify(conn, driver_phone, "Yangi bron",
+                         " · ".join(filter(None, (smart.time_text(booking_time), f"{seats} kishi"))) + ". Bronlar bo‘limini tekshiring.")
     finally:
         conn.close()
     return {"id": bid, "seat_ids": selected}
