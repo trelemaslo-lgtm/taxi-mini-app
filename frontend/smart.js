@@ -69,7 +69,8 @@ async function startAuthenticatedApp(){
     const fullName=[TG_AUTH.first_name,TG_AUTH.last_name].filter(Boolean).join(" ");
     if(fullName)qs("p-name").value=fullName;
     updateHeroName();
-    if(getProfile())await nav("home");
+    syncPublicProfile();
+    if(getProfile()){if(!openFromLink())await nav("home");}
     else showScreen("screen-role");
     checkAdmin();
     syncTelegramNotify();

@@ -520,7 +520,7 @@ window.openSheet = id => {
   if(id === "editProfileSheet"){
     const p = getProfile();
     if(!p) return;
-    for(const [field,key] of Object.entries({name:"name",phone:"phone","car-brand":"carBrand","car-number":"carNumber"})){
+    for(const [field,key] of Object.entries({name:"name",phone:"phone","car-brand":"carBrand","car-number":"carNumber",bio:"bio"})){
       qs("ep-"+field).value = p[key] || "";
     }
   }
@@ -564,7 +564,7 @@ function toggleTheme(){
   const th = localStorage.getItem("theme") || "dark";
   const next = th === "light" ? "dark" : "light";
   localStorage.setItem("theme", next);
-  applyTheme();
+  revealTheme(applyTheme);
   playSfx("tap");
   triggerHaptic("light");
 }
@@ -648,7 +648,7 @@ function updateTelegramBackButton(){
   try{
     const openSheetEl = document.querySelector('.sheet-wrap.open');
     const activeScreen = document.querySelector('.screen.active')?.id || '';
-    const needBack = !!openSheetEl || ["screen-map","screen-profile-view","screen-admin","screen-chat"].includes(activeScreen);
+    const needBack = !!openSheetEl || ["screen-map","screen-profile-view","screen-admin","screen-chat","screen-chats"].includes(activeScreen);
     if(needBack) Telegram.WebApp.BackButton.show();
     else Telegram.WebApp.BackButton.hide();
   }catch(e){}
@@ -696,6 +696,7 @@ function getProfile(){
 }
 function setProfile(p){
   localStorage.setItem("profile", JSON.stringify(p));
+  syncPublicProfile();
 }
 window.selectRole = (role)=>{
   if(!TG_AUTH?.binding)return showScreen("screen-auth");
@@ -858,6 +859,7 @@ window.saveProfileEdit = async ()=>{
     phone: p.phone,
     carBrand: qs("ep-car-brand")?.value.trim(),
     carNumber: qs("ep-car-number")?.value.trim(),
+    bio: qs("ep-bio").value.trim(),
     photo
   };
 
@@ -1165,6 +1167,7 @@ function moneyPretty(v){
 function renderCard(ad, geo){
   const card = document.createElement("div");
   card.className = "card clickable";
+  card.dataset.key = ad.id;
 
   const avatarStyle = ad.photo ? `style="background-image:url('${escapeHtml(ad.photo)}')"` : "";
   const isDriver = ad.role === "driver";
@@ -1187,7 +1190,7 @@ function renderCard(ad, geo){
   card.innerHTML = `
     <div class="card-head">
       <div class="card-left">
-        <div class="card-avatar" ${avatarStyle}>${ad.photo ? "" : ICON(isDriver ? "car" : "user")}</div>
+        <button class="card-avatar" aria-label="Profilni ko‘rish" ${avatarStyle}>${ad.photo ? "" : ICON(isDriver ? "car" : "user")}</button>
         <div style="min-width:0;">
           <div class="card-name">${escapeHtml(ad.name || "—")} ${ad.verified?'<span class="verified-mark" title="Admin tasdiqlagan">✓</span>':""}</div>
           <div class="card-sub">${sub}</div>
@@ -1217,7 +1220,7 @@ function renderCard(ad, geo){
 
     <div class="card-actions">
       <button class="action call" onclick="event.stopPropagation(); callPhone('${phone}')">${ICON("phone")} Qo‘ng‘iroq</button>
-      <button class="action msg" onclick="event.stopPropagation(); openChat('${phone}','${escapeJs(ad.name||"")}')">${ICON("chat")} Yozish</button>
+      <button class="action msg">${ICON("chat")} Yozish</button>
       <button class="action more" aria-label="Like" onclick="event.stopPropagation(); likeDriver('${id}')">${ICON("like")}</button>
     </div>
 
@@ -1230,6 +1233,14 @@ function renderCard(ad, geo){
     </div>
   `;
 
+  card.querySelector(".card-avatar").onclick = event => {
+    event.stopPropagation();
+    openProfile(ad.phone, ad.name);
+  };
+  card.querySelector(".action.msg").onclick = event => {
+    event.stopPropagation();
+    openChat(ad.phone, ad.name, ad.photo);
+  };
   card.querySelector("[data-book]").onclick = event => {
     event.stopPropagation();
     prefillBooking(ad);
@@ -1256,7 +1267,11 @@ function openAdDetail(ad){
   action.onclick = () => driver ? prefillBooking(ad) : fillRoute(ad, "ad");
   const tags = tagSummary(ad.tags);
   if(tags.children.length) body.append(tags);
-  body.append(action);
+  const who = document.createElement("button");
+  who.className = "btn full";
+  who.innerHTML = ICON("user") + " Profilni ko‘rish";
+  who.onclick = () => openProfile(ad.phone, ad.name);
+  body.append(action, who);
   openSheet("detailSheet");
 }
 
@@ -1280,126 +1295,6 @@ function callPhone(phone){
   if(!phone) return;
   window.location.href = `tel:${phone}`;
 }
-
-function openChat(phone,name){
-  if(currentChatPeer !== phone){
-    const room = qs("chatRoom");
-    if(room) room.innerHTML = `<div class="empty">${ICON("chat")}<div>Suhbatni boshlang</div></div>`;
-  }
-  currentChatPeer = phone;
-  showScreen("screen-chat");
-  qs("chatPeer").textContent = name || phone;
-  const av = document.querySelector(".chat-avatar");
-  if(av) av.textContent = initials(name || "");
-  connectWs();
-  setTimeout(()=> qs("chatInput")?.focus(), 250);
-}
-
-// =================== CHAT WS ===================
-async function connectWs(){
-  if(wsConnecting || wsConnected || (ws && ws.readyState <= WebSocket.OPEN)) return; // OPEN: still waiting for "hello"
-  const me = getProfile()?.phone;
-  if(!me){
-    toast("❗ Chat uchun profil kerak", true);
-    return;
-  }
-  wsConnecting=true;
-  qs("typingLine").innerText="Ulanmoqda… Birinchi ulanish bir daqiqagacha cho‘zilishi mumkin.";
-  try{
-    const res=await apiFetch(API+"/api/chat/ticket",{method:"POST"});
-    if(!res.ok)throw Error("chat_not_configured");
-    const data=await res.json();
-    const socket = ws = new WebSocket(WS_URL);
-    ws.onopen = ()=>socket.send(JSON.stringify({type:"auth",ticket:data.ticket}));
-    ws.onmessage = (ev)=>{
-      try{
-        const msg = JSON.parse(ev.data);
-        if(msg.type==="hello"){wsConnected=true;qs("typingLine").innerText="";resetChatReconnect();}
-        else if(msg.type==="sent_ack"&&!msg.delivered)toast("Qabul qiluvchi oflayn. Xabar yetkazilmadi",true);
-        else handleWs(msg);
-      }catch(e){}
-    };
-    ws.onclose = ()=>{
-      if(ws !== socket) return; // a newer connection already replaced this one
-      wsConnected = false;
-      ws = null;
-      scheduleChatReconnect();
-    };
-    ws.onerror = ()=>{
-      if(ws === socket) wsConnected = false;
-    };
-  }catch(e){
-    qs("typingLine").innerText="";
-    toast("Chat ulanishi mavjud emas",true);
-  }finally{wsConnecting=false;}
-}
-
-let wsConnecting=false;
-function sendWs(payload){
-  try{
-    if(ws && wsConnected && ws.readyState === WebSocket.OPEN){
-      ws.send(JSON.stringify(payload));
-      return true;
-    }
-  }catch(e){}
-  return false;
-}
-
-function handleWs(msg){
-  const me = getProfile()?.phone;
-  const sender = msg.from || msg.uid;
-
-  if(msg.type==="typing" && sender===currentChatPeer){
-    const line = qs("typingLine");
-    if(!line) return;
-    line.innerText = "yozmoqda…";
-    clearTimeout(typingTimer);
-    typingTimer = setTimeout(()=> { line.innerText=""; }, 900);
-    return;
-  }
-
-  // server sends type "message" (older builds used "chat")
-  if(msg.type==="message" || msg.type==="chat"){
-    // the server echoes our own message back; we already drew it locally
-    if(msg.from === me) return;
-    if(msg.from === currentChatPeer){
-      addBubble(msg.text, false);
-    }else{
-      toast(`💬 ${msg.from}: ${msg.text}`);
-    }
-    playSfx("notif");
-  }
-}
-
-function addBubble(text, mine){
-  const room = qs("chatRoom");
-  if(!room) return;
-  room.querySelector(".empty")?.remove();
-  const div = document.createElement("div");
-  div.className = "bubble " + (mine ? "mine" : "");
-  div.innerText = text;
-  room.appendChild(div);
-  room.scrollTop = room.scrollHeight;
-}
-
-window.__typing = ()=>{
-  if(!currentChatPeer) return;
-  sendWs({type:"typing", to:currentChatPeer, from:getProfile()?.phone});
-};
-
-window.__sendMsg = ()=>{
-  const input = qs("chatInput");
-  if(!input) return;
-  const text = input.value.trim();
-  if(!text || !currentChatPeer) return;
-  if(!sendWs({type:"message", to:currentChatPeer, text})){
-    toast("❌ Chat ulanmagan, qayta urinib ko‘ring", true);
-    connectWs();
-    return;
-  }
-  input.value = "";
-  addBubble(text, true);
-};
 
 // =================== MAP ULTRA ===================
 function initMap(){
@@ -1778,10 +1673,12 @@ window.loadTopDrivers = async ()=>{
     if(!list.length){ el.innerHTML = ""; return; }
     el.innerHTML = listTitle("trophy", "Top haydovchilar");
     list.forEach(d=>{
-      const div = document.createElement("div");
-      div.className = "card";
-      div.innerHTML = `<div style="font-weight:900;">${escapeHtml(d.phone)}</div>
-      <div class="muted small">★ ${ratingText(d)} · Daraja ${escapeHtml(String(d.level))} · Ishonch ${escapeHtml(String(Number(d.trust_score).toFixed(0)))}% · ${d.verified ? "Tasdiqlangan" : "Tasdiqlanmagan"}</div>`;
+      const div = document.createElement("button");
+      div.className = "card thread";
+      div.dataset.key = d.phone;
+      div.innerHTML = `${avatarHtml(d)}<span class="thread-main"><b>${escapeHtml(d.name || d.phone)}</b>
+      <span>★ ${ratingText(d)} · Daraja ${escapeHtml(String(d.level))} · Ishonch ${escapeHtml(String(Number(d.trust_score).toFixed(0)))}%${d.verified ? " · Tasdiqlangan" : ""}</span></span>${ICON("chev-r")}`;
+      div.onclick = () => openProfile(d.phone, d.name);
       el.appendChild(div);
     });
   }catch(e){ activityError(el); }
@@ -1845,6 +1742,12 @@ window.loadFavorites = async ()=>{
         open.onclick=()=>openAdDetail(ad);
         div.append(open);
       }
+      const see = document.createElement("button");
+      see.className = "btn full radar-match";
+      see.innerHTML = ICON("user") + " Profilni ko‘rish";
+      see.onclick = () => openProfile(f.driver_phone, matches[0]?.name);
+      if(matches[0]?.name) div.querySelector(".strong").textContent = matches[0].name + " · " + f.driver_phone;
+      div.append(see);
       if(!matches.length){
         const info=document.createElement("small");info.textContent="Hozir faol e’lon yo‘q";div.append(info);
       }
@@ -2242,6 +2145,19 @@ window.loadOrders = async ()=>{
         ${o.cancel_reason ? `<div class="card-note">Sabab: ${escapeHtml(o.cancel_reason)}</div>` : ""}
         ${actions ? `<div class="order-actions">${actions}</div>` : ""}
       `;
+      const other = mineClient ? o.driver_phone : o.client_phone;
+      if((mineClient || mineDriver) && other){
+        const row = document.createElement("div"), who = document.createElement("button"), write = document.createElement("button");
+        const otherName = mineClient ? "" : o.client_name;
+        row.className = "row2 order-people";
+        who.className = write.className = "btn";
+        who.innerHTML = ICON("user") + (mineClient ? " Haydovchi" : " Yo‘lovchi");
+        who.onclick = () => openProfile(other, otherName);
+        write.innerHTML = ICON("chat") + " Yozish";
+        write.onclick = () => openChat(other, otherName);
+        row.append(who, write);
+        card.append(row);
+      }
       if((mineClient || mineDriver) && o.status === "done") card.append(rideStars(o, mineClient));
       if((mineClient || mineDriver) && ["accepted","on_the_way"].includes(o.status)){
         const hub=document.createElement("button");
@@ -2668,7 +2584,8 @@ document.addEventListener("DOMContentLoaded", async ()=>{
         if(document.querySelector('#screen-map.active')) return nav('home');
         if(document.querySelector('#screen-profile-view.active')) return nav('home');
         if(document.querySelector('#screen-admin.active')) return nav('home');
-        if(document.querySelector('#screen-chat.active')) return nav('home');
+        if(document.querySelector('#screen-chat.active')) return closeChat();
+        if(document.querySelector('#screen-chats.active')) return nav('home');
       });
 
       Telegram.WebApp.onEvent('themeChanged', ()=>{

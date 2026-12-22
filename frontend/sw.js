@@ -1,5 +1,5 @@
 // Bump this when you deploy changes you need every user to pick up immediately.
-const CACHE_NAME = 'ingichka-taxi-v11';
+const CACHE_NAME = 'ingichka-taxi-v12';
 
 // NOTE: `_redirects` is a hosting config file and is not served publicly (404),
 // which made cache.addAll() reject and the service worker never installed.
@@ -9,7 +9,9 @@ const STATIC_ASSETS = [
   './style.css',
   './app.js',
   './pro.js',
-  './smart.js'
+  './smart.js',
+  './social.js',
+  './motion.js'
 ];
 
 self.addEventListener('install', (event) => {
