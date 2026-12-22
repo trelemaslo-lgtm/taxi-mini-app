@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex" />
+  <title>Qo‘ng‘iroq</title>
+  <style>
+    body{margin:0;min-height:100vh;display:grid;place-content:center;gap:18px;justify-items:center;background:#0b0d12;color:#f3f5f9;font-family:system-ui,sans-serif;text-align:center;padding:20px;box-sizing:border-box}
+    b{font-size:30px;letter-spacing:-.01em}
+    a{padding:18px 34px;border-radius:20px;background:#22c27a;color:#04230f;font-size:19px;font-weight:800;text-decoration:none}
+    p{margin:0;color:#a0b7be}
+  </style>
+</head>
+<body>
+  <!-- Opened from Telegram in the phone's browser, because Telegram's own window can't start calls.
+       The number comes after "#", so it is never sent to a server. -->
+  <b id="number"></b>
+  <a id="call">Qo‘ng‘iroq qilish</a>
+  <p>Tugasa, Telegram’ga qayting.</p>
+  <script>
+    const phone = location.hash.slice(1), ok = /^\+?\d{3,15}$/.test(phone);
+    document.getElementById("number").textContent = ok ? phone : "Raqam topilmadi";
+    const link = document.getElementById("call");
+    if(ok){
+      link.href = "tel:" + phone;
+      addEventListener("load", ()=> setTimeout(()=> location.href = link.href, 100)); // the button is drawn first, in case the call doesn't start
+    }
+    else link.remove();
+  </script>
+</body>
+</html>

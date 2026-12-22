@@ -231,14 +231,14 @@ window.openChats = ()=>{
   showScreen("screen-chats");
   return refreshThreads(true);
 };
-// The button under a Telegram message about a chat opens the app with ?open=chats.
+// The button under a Telegram message opens the app with ?open=chats or ?open=parcels.
 let linkUsed = false;
 function openFromLink(){
-  const chats = !linkUsed && new URLSearchParams(location.search).get("open") === "chats";
+  const open = !linkUsed && { chats:openChats, parcels:openParcels }[new URLSearchParams(location.search).get("open")];
   linkUsed = true;
-  if(chats) openChats();
-  else refreshThreads();
-  return chats;
+  if(open) open();
+  if(open !== openChats) refreshThreads();
+  return !!open;
 }
 setInterval(()=>{ if(!document.hidden && navigator.onLine && !onChat()) refreshThreads(); }, 20000);
 document.addEventListener("visibilitychange", ()=>{
@@ -249,12 +249,12 @@ document.addEventListener("visibilitychange", ()=>{
 
 // =================== PUBLIC PROFILE ===================
 // Other people download this photo again and again, so it is much smaller than the one kept here.
-async function smallPhoto(src){
+async function smallPhoto(src, side=320){
   if(!src?.startsWith("data:")) return src || "";
   const img = new Image();
   img.src = src;
   await img.decode();
-  const scale = Math.min(1, 320/Math.max(img.width, img.height)), canvas = document.createElement("canvas");
+  const scale = Math.min(1, side/Math.max(img.width, img.height)), canvas = document.createElement("canvas");
   canvas.width = Math.round(img.width*scale);
   canvas.height = Math.round(img.height*scale);
   canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
@@ -315,7 +315,7 @@ function paintPublicProfile(body, p, name){
     write.onclick = ()=>{ closeSheet("publicProfileSheet"); openChat(p.phone, p.name, p.photo); };
     call.className = "btn";
     call.innerHTML = ICON("phone") + " Qo‘ng‘iroq";
-    call.onclick = ()=> callPhone(p.phone);
+    call.onclick = ()=> callPhone(p.phone, p.name);
     row.append(write, call);
     body.append(row);
   }

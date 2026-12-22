@@ -503,6 +503,7 @@ window.nav = async (where)=>{
     showScreen("screen-admin");
     adminRefresh();
     loadSmartAdmin();
+    loadBot();
   }
 };
 
@@ -648,7 +649,7 @@ function updateTelegramBackButton(){
   try{
     const openSheetEl = document.querySelector('.sheet-wrap.open');
     const activeScreen = document.querySelector('.screen.active')?.id || '';
-    const needBack = !!openSheetEl || ["screen-map","screen-profile-view","screen-admin","screen-chat","screen-chats"].includes(activeScreen);
+    const needBack = !!openSheetEl || ["screen-map","screen-profile-view","screen-admin","screen-chat","screen-chats","screen-parcels","screen-schedule"].includes(activeScreen);
     if(needBack) Telegram.WebApp.BackButton.show();
     else Telegram.WebApp.BackButton.hide();
   }catch(e){}
@@ -1219,7 +1220,7 @@ function renderCard(ad, geo){
     ${ad.comment ? `<div class="card-note">${escapeHtml(ad.comment)}</div>` : ""}
 
     <div class="card-actions">
-      <button class="action call" onclick="event.stopPropagation(); callPhone('${phone}')">${ICON("phone")} Qo‘ng‘iroq</button>
+      <button class="action call">${ICON("phone")} Qo‘ng‘iroq</button>
       <button class="action msg">${ICON("chat")} Yozish</button>
       <button class="action more" aria-label="Like" onclick="event.stopPropagation(); likeDriver('${id}')">${ICON("like")}</button>
     </div>
@@ -1236,6 +1237,10 @@ function renderCard(ad, geo){
   card.querySelector(".card-avatar").onclick = event => {
     event.stopPropagation();
     openProfile(ad.phone, ad.name);
+  };
+  card.querySelector(".action.call").onclick = event => {
+    event.stopPropagation();
+    callPhone(ad.phone, ad.name);
   };
   card.querySelector(".action.msg").onclick = event => {
     event.stopPropagation();
@@ -1291,11 +1296,6 @@ async function likeDriver(adId){
 }
 
 // =================== CALL / CHAT OPEN ===================
-function callPhone(phone){
-  if(!phone) return;
-  window.location.href = `tel:${phone}`;
-}
-
 // =================== MAP ULTRA ===================
 function initMap(){
   const el = qs("mapBox");
@@ -2065,12 +2065,111 @@ window.createOrder = async ()=>{
   }
 };
 
+function orderCard(o, p, role){
+  const card = document.createElement("div");
+  card.className = "card";
+  const mineClient = o.client_phone === p.phone;
+  const mineDriver = o.driver_phone === p.phone;
+  const id = escapeJs(o.id), hid = escapeHtml(o.id);
+
+  let actions = "";
+  if(role === "driver" && !mineClient && o.status === "pending"){
+    actions += `
+      <div class="row2">
+        <input id="offer-${hid}" placeholder="Narx taklifi" inputmode="numeric" />
+        <input id="reject-${hid}" placeholder="Rad sababi" />
+      </div>
+      <div class="row2">
+        <button class="btn danger" onclick="respondOrder('${id}','reject')">${ICON("x")} Rad etish</button>
+        <button class="btn primary" onclick="respondOrder('${id}','accept')">${ICON("send")} Narx taklif qilish</button>
+      </div>`;
+  }
+
+  if(mineClient && o.status === "offered"){
+    actions += `<div class="row2"><button class="btn" onclick="decideOffer('${id}',false)">Rad etish</button><button class="btn primary" onclick="decideOffer('${id}',true)">Narxga roziman</button></div>`;
+  }
+  if(mineDriver && ["accepted","on_the_way"].includes(o.status)){
+    actions += `
+      <div class="row2">
+        ${o.status==="accepted" ? `<button class="btn primary full" onclick="openSmartRide('${id}',true)">${ICON("car")} Yo‘ldaman</button>` : `<button class="btn primary full" onclick="setOrderStatus('${id}','done')">${ICON("check")} Yakunlash</button>`}
+      </div>`;
+  }
+
+  if(["pending","offered","accepted","on_the_way"].includes(o.status) && (mineClient || mineDriver)){
+    actions += `
+      <div class="row2">
+        <input id="cancel-${hid}" placeholder="Bekor qilish sababi" />
+        <button class="btn danger" onclick="cancelOrder('${id}')">Bekor qilish</button>
+      </div>`;
+  }
+
+  card.innerHTML = `
+    <div class="order-head">
+      <div class="strong">${escapeHtml(o.from)} → ${escapeHtml(o.to)}</div>
+      <div class="badge ${orderStatusClass(o.status)}">${escapeHtml(orderStatusLabel(o.status))}</div>
+    </div>
+    <div class="order-meta">
+      <div class="badge">${ICON("clock")}${escapeHtml(String(o.ride_time||"").replace("T"," "))}</div>
+      ${o.service_kind === "delivery" ? "" : `<div class="badge">${ICON("users")}${escapeHtml(String(o.people_count))} kishi</div>`}
+      ${o.service_kind && o.service_kind!=="ride"?`<div class="badge">${o.service_kind==="family"?"Yaqinim uchun":"Posilka"}</div>`:""}
+      ${o.desired_price ? `<div class="badge">${ICON("cash")} Taklif: ${escapeHtml(moneyPretty(o.desired_price))} so‘m</div>` : ""}
+      ${o.offer_price ? `<div class="badge">${ICON("cash")}${escapeHtml(moneyPretty(o.offer_price))} so‘m</div>` : ""}
+    </div>
+    <div class="muted small" style="margin-top:8px;">
+      ${o.service_kind === "delivery" ? "Yuboruvchi" : "Yo‘lovchi"}: ${escapeHtml(o.client_name || o.client_phone || "—")}${o.driver_phone ? ` · Haydovchi: ${escapeHtml(o.driver_phone)}` : ""}
+    </div>
+    ${o.parcel ? parcelInfo(o.parcel) : ""}
+    ${o.note ? `<div class="card-note">${escapeHtml(o.note)}</div>` : ""}
+    ${o.cancel_reason ? `<div class="card-note">Sabab: ${escapeHtml(o.cancel_reason)}</div>` : ""}
+    ${actions ? `<div class="order-actions">${actions}</div>` : ""}
+  `;
+  const other = mineClient ? o.driver_phone : o.client_phone;
+  if((mineClient || mineDriver) && other){
+    const row = document.createElement("div"), who = document.createElement("button"), write = document.createElement("button");
+    const otherName = mineClient ? "" : o.client_name;
+    row.className = "row2 order-people";
+    who.className = write.className = "btn";
+    who.innerHTML = ICON("user") + (mineClient ? " Haydovchi" : o.service_kind === "delivery" ? " Yuboruvchi" : " Yo‘lovchi");
+    who.onclick = () => openProfile(other, otherName);
+    write.innerHTML = ICON("chat") + " Yozish";
+    write.onclick = () => openChat(other, otherName);
+    row.append(who, write);
+    card.append(row);
+  }
+  if((mineClient || mineDriver) && o.status === "done") card.append(rideStars(o, mineClient));
+  if((mineClient || mineDriver) && ["accepted","on_the_way"].includes(o.status)){
+    const hub=document.createElement("button");
+    hub.className="btn full smart-hub";
+    hub.innerHTML=ICON("shield")+" Safar markazi";
+    hub.onclick=()=>openSmartRide(o.id,mineDriver);
+    card.append(hub);
+  }
+  if((mineClient || mineDriver) && ["accepted","on_the_way","done"].includes(o.status)){
+    const share = document.createElement("button");
+    share.className = "btn full repeat-trip";
+    share.innerHTML = ICON("share") + " Safarni ulashish";
+    share.onclick = () => shareTrip(o);
+    card.appendChild(share);
+  }
+  const photo = card.querySelector("button.parcel-photo");
+  if(photo) photo.onclick = () => openFullscreen(o.parcel.photo);
+  if(mineClient && role === "client" && o.service_kind !== "delivery"){
+    const repeat = document.createElement("button");
+    repeat.className = "btn full repeat-trip";
+    repeat.innerHTML = ICON("refresh") + " Shu yo‘nalishda yana";
+    repeat.onclick = () => fillRoute(o);
+    card.appendChild(repeat);
+  }
+  return card;
+}
+
 window.loadOrders = async ()=>{
   const listEl = qs("ordersList");
   if(!listEl) return;
   const p = getProfile();
   if(!p){ listEl.innerHTML = ""; return; }
 
+  if(document.body.dataset.screen === "screen-parcels") loadParcels();
   const role = p.role === "driver" ? "driver" : "client";
   if(!listEl.children.length) listEl.innerHTML = `<div class="skeleton"></div>`;
 
@@ -2079,8 +2178,8 @@ window.loadOrders = async ()=>{
     const data = await res.json();
     if(!res.ok || !Array.isArray(data)) throw new Error("orders_unavailable");
     if(getProfile()?.phone!==p.phone || getProfile()?.role!==p.role)return;
-    const orders = data;
-    updateTripIsland(orders,p);
+    const orders = data.filter(o => o.service_kind !== "delivery"); // parcels have their own screen
+    updateTripIsland(data,p);
 
     if(!orders.length){
       listEl.innerHTML = listTitle("route", "Buyurtmalar") + emptyState("box", "Hozircha buyurtma yo‘q");
@@ -2088,100 +2187,7 @@ window.loadOrders = async ()=>{
     }
 
     listEl.innerHTML = listTitle("route", "Buyurtmalar");
-    orders.slice(0, 20).forEach(o=>{
-      const card = document.createElement("div");
-      card.className = "card";
-      const mineClient = o.client_phone === p.phone;
-      const mineDriver = o.driver_phone === p.phone;
-      const id = escapeJs(o.id), hid = escapeHtml(o.id);
-
-      let actions = "";
-      if(role === "driver" && !mineClient && o.status === "pending"){
-        actions += `
-          <div class="row2">
-            <input id="offer-${hid}" placeholder="Narx taklifi" inputmode="numeric" />
-            <input id="reject-${hid}" placeholder="Rad sababi" />
-          </div>
-          <div class="row2">
-            <button class="btn danger" onclick="respondOrder('${id}','reject')">${ICON("x")} Rad etish</button>
-            <button class="btn primary" onclick="respondOrder('${id}','accept')">${ICON("send")} Narx taklif qilish</button>
-          </div>`;
-      }
-
-      if(mineClient && o.status === "offered"){
-        actions += `<div class="row2"><button class="btn" onclick="decideOffer('${id}',false)">Rad etish</button><button class="btn primary" onclick="decideOffer('${id}',true)">Narxga roziman</button></div>`;
-      }
-      if(mineDriver && ["accepted","on_the_way"].includes(o.status)){
-        actions += `
-          <div class="row2">
-            ${o.status==="accepted" ? `<button class="btn primary full" onclick="openSmartRide('${id}',true)">${ICON("car")} Yo‘ldaman</button>` : `<button class="btn primary full" onclick="setOrderStatus('${id}','done')">${ICON("check")} Yakunlash</button>`}
-          </div>`;
-      }
-
-      if(["pending","offered","accepted","on_the_way"].includes(o.status) && (mineClient || mineDriver)){
-        actions += `
-          <div class="row2">
-            <input id="cancel-${hid}" placeholder="Bekor qilish sababi" />
-            <button class="btn danger" onclick="cancelOrder('${id}')">Bekor qilish</button>
-          </div>`;
-      }
-
-      card.innerHTML = `
-        <div class="order-head">
-          <div class="strong">${escapeHtml(o.from)} → ${escapeHtml(o.to)}</div>
-          <div class="badge ${orderStatusClass(o.status)}">${escapeHtml(orderStatusLabel(o.status))}</div>
-        </div>
-        <div class="order-meta">
-          <div class="badge">${ICON("clock")}${escapeHtml(String(o.ride_time||"").replace("T"," "))}</div>
-          <div class="badge">${ICON("users")}${escapeHtml(String(o.people_count))} kishi</div>
-          ${o.service_kind && o.service_kind!=="ride"?`<div class="badge">${o.service_kind==="family"?"Yaqinim uchun":"Posilka"}</div>`:""}
-          ${o.desired_price ? `<div class="badge">${ICON("cash")} Taklif: ${escapeHtml(moneyPretty(o.desired_price))} so‘m</div>` : ""}
-          ${o.offer_price ? `<div class="badge">${ICON("cash")}${escapeHtml(moneyPretty(o.offer_price))} so‘m</div>` : ""}
-        </div>
-        <div class="muted small" style="margin-top:8px;">
-          Yo‘lovchi: ${escapeHtml(o.client_name || o.client_phone || "—")}${o.driver_phone ? ` · Haydovchi: ${escapeHtml(o.driver_phone)}` : ""}
-        </div>
-        ${o.note ? `<div class="card-note">${escapeHtml(o.note)}</div>` : ""}
-        ${o.cancel_reason ? `<div class="card-note">Sabab: ${escapeHtml(o.cancel_reason)}</div>` : ""}
-        ${actions ? `<div class="order-actions">${actions}</div>` : ""}
-      `;
-      const other = mineClient ? o.driver_phone : o.client_phone;
-      if((mineClient || mineDriver) && other){
-        const row = document.createElement("div"), who = document.createElement("button"), write = document.createElement("button");
-        const otherName = mineClient ? "" : o.client_name;
-        row.className = "row2 order-people";
-        who.className = write.className = "btn";
-        who.innerHTML = ICON("user") + (mineClient ? " Haydovchi" : " Yo‘lovchi");
-        who.onclick = () => openProfile(other, otherName);
-        write.innerHTML = ICON("chat") + " Yozish";
-        write.onclick = () => openChat(other, otherName);
-        row.append(who, write);
-        card.append(row);
-      }
-      if((mineClient || mineDriver) && o.status === "done") card.append(rideStars(o, mineClient));
-      if((mineClient || mineDriver) && ["accepted","on_the_way"].includes(o.status)){
-        const hub=document.createElement("button");
-        hub.className="btn full smart-hub";
-        hub.innerHTML=ICON("shield")+" Safar markazi";
-        hub.onclick=()=>openSmartRide(o.id,mineDriver);
-        card.append(hub);
-      }
-      if((mineClient || mineDriver) && ["accepted","on_the_way","done"].includes(o.status)){
-        const share = document.createElement("button");
-        share.className = "btn full repeat-trip";
-        share.innerHTML = ICON("share") + " Safarni ulashish";
-        share.onclick = () => shareTrip(o);
-        card.appendChild(share);
-      }
-      if(mineClient && role === "client"){
-        const repeat = document.createElement("button");
-        repeat.className = "btn full repeat-trip";
-        repeat.innerHTML = ICON("refresh") + " Shu yo‘nalishda yana";
-        repeat.onclick = () => fillRoute(o);
-        card.appendChild(repeat);
-      }
-      listEl.appendChild(card);
-    });
+    orders.slice(0, 20).forEach(o => listEl.appendChild(orderCard(o, p, role)));
   }catch(e){
     activityError(listEl);
   }
@@ -2585,7 +2591,7 @@ document.addEventListener("DOMContentLoaded", async ()=>{
         if(document.querySelector('#screen-profile-view.active')) return nav('home');
         if(document.querySelector('#screen-admin.active')) return nav('home');
         if(document.querySelector('#screen-chat.active')) return closeChat();
-        if(document.querySelector('#screen-chats.active')) return nav('home');
+        if(document.querySelector('#screen-chats.active,#screen-parcels.active,#screen-schedule.active')) return nav('home');
       });
 
       Telegram.WebApp.onEvent('themeChanged', ()=>{
@@ -2615,6 +2621,7 @@ document.addEventListener("DOMContentLoaded", async ()=>{
   renderCarGallery();
 
   initSmart();
+  initTravel();
   await startAuthenticatedApp();
 
 });
@@ -2655,7 +2662,7 @@ function initRideTools(){
     sheet.setAttribute("aria-modal", "true");
     sheet.setAttribute("aria-label", sheet.querySelector(".sheet-head-title").textContent);
   });
-  for(const prefix of ["ord","ad"]){
+  for(const prefix of ["ord","ad","par","sch"]){
     const from = qs(prefix+"-from"), to = qs(prefix+"-to");
     const swap = document.createElement("button");
     swap.className = "swap-route";
@@ -2670,7 +2677,7 @@ function initRideTools(){
     };
     from.closest(".route-input").append(swap);
   }
-  for(const prefix of ["ord","book"]){
+  for(const prefix of ["ord","book","par"]){
     const time = qs(prefix+"-time");
     const choices = document.createElement("div");
     choices.className = "time-options";

@@ -286,6 +286,8 @@
         <div id="tripIsland" class="trip-island" hidden></div>
         <button class="smart-match-tile" onclick="openSheet('matchSheet')"><span class="q-ico teal"><svg class="i"><use href="#i-route"/></svg></span><span><b>Smart Match</b><small>Manzil, joy va narx bo‘yicha</small></span><svg class="i"><use href="#i-chev-r"/></svg></button>
         <div class="pro-tools">
+          <button class="pro-tile" onclick="openSchedule()"><svg class="i"><use href="#i-calendar"/></svg><span>Jadval<small>Qatnovlar soati</small></span></button>
+          <button class="pro-tile" onclick="openParcels()"><svg class="i"><use href="#i-box"/></svg><span>Posilka<small>Yuk yuborish</small></span></button>
           <button class="pro-tile" onclick="openSheet('placesSheet')"><svg class="i"><use href="#i-pin"/></svg><span>Manzillarim<small>Uy va ish</small></span></button>
           <button class="pro-tile" onclick="openSheet('radarSheet')"><svg class="i"><use href="#i-search"/></svg><span>Narx radari<small>Yo‘nalishni kuzatish</small></span></button>
         </div>
@@ -342,6 +344,22 @@
             <input id="radiusSlider" class="range" type="range" min="1" max="30" value="5" />
           </div>
         </div>
+      </section>
+
+      <!-- SCREEN: PARCELS -->
+      <section id="screen-parcels" class="screen">
+        <div class="feed-header"><h2 class="section-title">Posilkalar</h2><button class="icon-btn" onclick="loadParcels()" aria-label="Yangilash"><svg class="i"><use href="#i-refresh"/></svg></button></div>
+        <button class="btn primary full lg" onclick="openSheet('parcelSheet')"><svg class="i"><use href="#i-plus"/></svg> Posilka yuborish</button>
+        <p class="hint screen-hint" id="parcelsHint"></p>
+        <div id="parcelList" class="cards"></div>
+      </section>
+
+      <!-- SCREEN: TIMETABLE -->
+      <section id="screen-schedule" class="screen">
+        <div class="feed-header"><h2 class="section-title">Qatnovlar jadvali</h2><button class="btn sm primary" id="addSchedule" onclick="openSheet('scheduleSheet')" hidden><svg class="i"><use href="#i-plus"/></svg> Qatnov</button></div>
+        <div class="ad-opts seven" id="scheduleDays"></div>
+        <input id="scheduleSearch" type="search" placeholder="Qayerga? Masalan: Samarqand" aria-label="Yo‘nalishni qidirish" />
+        <div id="scheduleList" class="cards"></div>
       </section>
 
       <!-- SCREEN: CONVERSATIONS -->
@@ -472,6 +490,10 @@
 
         <div class="panel smart-admin"><div class="panel-head"><h2 class="section-title">Hisoblar va xavfsizlik</h2><button class="icon-btn" onclick="loadSmartAdmin()" aria-label="Yangilash"><svg class="i"><use href="#i-refresh"/></svg></button></div>
           <div id="adminBindings"></div><div id="adminSafety"></div>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><div class="strong"><svg class="i inline"><use href="#i-chat"/></svg> Botga yozib buyurtma berish</div></div>
+          <div id="adminBot"></div>
         </div>
         <div class="panel">
           <div class="panel-head"><div class="strong">Statistika</div></div>
@@ -833,6 +855,82 @@
     </div>
   </div>
 
+  <!-- CALL, PARCEL, TIMETABLE -->
+  <div id="callSheet" class="sheet-wrap" onclick="sheetOutside(event,'callSheet')">
+    <div class="bottom-sheet">
+      <div class="sheet-grip"></div>
+      <div class="sheet-head">
+        <div class="sheet-head-title">Qo‘ng‘iroq</div>
+        <button class="icon-btn" onclick="closeSheet('callSheet')" aria-label="Yopish"><svg class="i"><use href="#i-x"/></svg></button>
+      </div>
+      <div class="sheet-body form-grid">
+        <div class="call-who"><span id="callName"></span><b id="callNumber"></b></div>
+        <button class="btn primary lg full" id="callStart"><svg class="i"><use href="#i-phone"/></svg> Qo‘ng‘iroq qilish</button>
+        <button class="btn full" id="callCopy">Raqamni nusxalash</button>
+        <p class="hint">Telefon brauzeri ochiladi va qo‘ng‘iroq o‘sha yerdan boshlanadi.</p>
+      </div>
+    </div>
+  </div>
+
+  <div id="parcelSheet" class="sheet-wrap" onclick="sheetOutside(event,'parcelSheet')">
+    <div class="bottom-sheet">
+      <div class="sheet-grip"></div>
+      <div class="sheet-head">
+        <div class="sheet-head-title">Posilka yuborish</div>
+        <button class="icon-btn" onclick="closeSheet('parcelSheet')" aria-label="Yopish"><svg class="i"><use href="#i-x"/></svg></button>
+      </div>
+      <div class="sheet-body form-grid">
+        <div class="route-input">
+          <label class="field"><span><i class="dot a"></i>Qayerdan</span><input id="par-from" maxlength="60" placeholder="Ingichka" /></label>
+          <label class="field"><span><i class="dot b"></i>Qayerga</span><input id="par-to" maxlength="60" placeholder="Samarqand" /></label>
+        </div>
+        <div class="ad-opts three" id="parSizes"></div>
+        <label class="field"><span>Nima yuboryapsiz</span><input id="par-item" maxlength="80" placeholder="Hujjatlar" /></label>
+        <label class="field file-field">
+          <span>Rasmi (haydovchilar ko‘radi)</span>
+          <span class="file-pick"><svg class="i"><use href="#i-image"/></svg> Qurilmadan tanlash</span>
+          <input id="par-photo" type="file" accept="image/*" />
+        </label>
+        <div class="row2">
+          <label class="field"><span>Vaqt</span><input id="par-time" type="datetime-local" /></label>
+          <label class="field"><span>Narx taklifi</span><input id="par-price" inputmode="numeric" placeholder="Ixtiyoriy" /></label>
+        </div>
+        <div class="row2">
+          <label class="field"><span>Kim qabul qiladi</span><input id="par-name" maxlength="80" placeholder="Ismi" /></label>
+          <label class="field"><span>Uning telefoni</span><input id="par-phone" inputmode="tel" maxlength="25" placeholder="+998..." /></label>
+        </div>
+        <label class="field"><span>Izoh</span><input id="par-note" maxlength="300" placeholder="Ehtiyot bo‘ling, sinadi" /></label>
+        <label class="seat-enable"><input type="checkbox" id="par-consent"> Qabul qiluvchi raqami berilishiga rozi</label>
+        <p class="hint">Qabul qiluvchi ismi, raqami va izoh faqat siz kelishgan haydovchiga ko‘rinadi.</p>
+        <button class="btn primary lg full" id="sendParcel" onclick="sendParcel()"><svg class="i"><use href="#i-send"/></svg> E’lon qilish</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="scheduleSheet" class="sheet-wrap" onclick="sheetOutside(event,'scheduleSheet')">
+    <div class="bottom-sheet">
+      <div class="sheet-grip"></div>
+      <div class="sheet-head">
+        <div class="sheet-head-title">Qatnov qo‘shish</div>
+        <button class="icon-btn" onclick="closeSheet('scheduleSheet')" aria-label="Yopish"><svg class="i"><use href="#i-x"/></svg></button>
+      </div>
+      <div class="sheet-body form-grid">
+        <div class="route-input">
+          <label class="field"><span><i class="dot a"></i>Qayerdan</span><input id="sch-from" maxlength="60" placeholder="Ingichka" /></label>
+          <label class="field"><span><i class="dot b"></i>Qayerga</span><input id="sch-to" maxlength="60" placeholder="Samarqand" /></label>
+        </div>
+        <div class="row3">
+          <label class="field"><span>Soat</span><input id="sch-time" type="time" /></label>
+          <label class="field"><span>Narx</span><input id="sch-price" inputmode="numeric" placeholder="25000" /></label>
+          <label class="field"><span>Joy</span><input id="sch-seats" type="number" min="1" max="8" value="4" inputmode="numeric" /></label>
+        </div>
+        <div class="field"><span>Qaysi kunlari</span><div class="ad-opts seven" id="schDays"></div></div>
+        <button class="btn primary lg full" id="saveSchedule" onclick="saveSchedule()"><svg class="i"><use href="#i-check"/></svg> Jadvalga qo‘shish</button>
+        <p class="hint">Qatnov o‘chirmaguningizcha har hafta shu kunlarda ko‘rinadi.</p>
+      </div>
+    </div>
+  </div>
+
   <!-- MY ADS -->
   <div id="myAdsSheet" class="sheet-wrap" onclick="sheetOutside(event,'myAdsSheet')">
     <div class="bottom-sheet" onclick="event.stopPropagation()">
@@ -895,7 +993,7 @@
           <label class="field"><span>Vaqt</span><input id="ord-time" type="datetime-local" /></label>
           <label class="field"><span>Odam soni</span><input id="ord-people" type="number" min="1" step="1" value="1" inputmode="numeric" /></label>
         </div>
-        <label class="field"><span>Xizmat turi</span><select id="serviceKind"><option value="ride">Oddiy safar</option><option value="family">Yaqinim uchun</option><option value="delivery">Posilka</option></select></label>
+        <label class="field"><span>Xizmat turi</span><select id="serviceKind"><option value="ride">Oddiy safar</option><option value="family">Yaqinim uchun</option></select></label>
         <div id="serviceExtra" hidden><label class="field"><span>Qabul qiluvchi va kerakli ma’lumotlar</span><textarea id="serviceDetails" maxlength="500" rows="3"></textarea></label><label class="seat-enable"><input type="checkbox" id="recipientConsent"> Ma’lumot ulashishga qabul qiluvchi rozilik bergan</label><p class="hint">Ma’lumot faqat tasdiqlangan safar haydovchisiga ko‘rinadi.</p></div>
         <label class="field"><span>Taklif qilayotgan narxingiz (ixtiyoriy)</span><input id="ord-price" type="number" min="1" max="1000000000" step="1" placeholder="25000"></label><label class="field"><span>Izoh</span><input id="ord-note" placeholder="Bolali, yuk bor..." /></label>
         <button class="btn primary lg full" id="sendOrder" onclick="createOrder()"><svg class="i"><use href="#i-send"/></svg> Buyurtma yuborish</button>
@@ -945,6 +1043,7 @@
   <script defer src="./pro.js"></script>
   <script defer src="./smart.js"></script>
   <script defer src="./social.js"></script>
+  <script defer src="./travel.js"></script>
   <script defer src="./motion.js"></script>
 </body>
 </html>

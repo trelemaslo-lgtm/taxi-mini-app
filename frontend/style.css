@@ -1208,3 +1208,27 @@ button.card-avatar{padding:0;border:0}
   .nav-btn,.nav-fab{position:relative}
 }
 ::view-transition-old(root),::view-transition-new(root){animation:none;mix-blend-mode:normal}
+
+/* A quick second tap presses again instead of zooming in; pinching still zooms */
+*{touch-action:manipulation}
+
+/* Calls, parcels, timetable */
+.call-who{display:grid;justify-items:center;gap:4px;text-align:center;color:var(--muted)}
+.call-who b{font-size:30px;letter-spacing:-.02em;color:var(--text);user-select:text;-webkit-user-select:text}
+.screen-hint{margin:10px 0 14px}
+.parcel-info{display:flex;align-items:center;gap:12px;margin-top:10px}
+.parcel-info small{display:block;margin-top:2px;font-size:13px;color:var(--muted)}
+.parcel-info>span:last-child{min-width:0;overflow-wrap:anywhere}
+.parcel-photo{width:72px;height:72px;flex:none;padding:0;border:0;border-radius:18px;display:grid;place-items:center;background:var(--surface-2) center/cover no-repeat;color:var(--brand-2)}
+.ad-opts.seven{grid-template-columns:repeat(7,minmax(0,1fr));gap:5px}
+.ad-opts.seven .ad-opt{padding:0;font-size:13px;flex-direction:column;gap:1px}
+.ad-opt small{font-size:11px;font-weight:500;opacity:.75}
+#scheduleDays .ad-opt{min-height:52px;font-size:12px}
+#scheduleSearch{margin:12px 0}
+.row3{display:grid;grid-template-columns:1.1fr 1.2fr .8fr;gap:10px}
+.row3>*{min-width:0}
+.table-row{display:flex;align-items:center;gap:8px;margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
+.table-row.gone{opacity:.5}
+.table-who{flex:1;min-width:0;display:flex;align-items:center;gap:12px;padding:0;text-align:left;color:var(--text)}
+.table-who .thread-main>span{white-space:normal}
+.table-who time{font-size:20px;font-weight:800;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
