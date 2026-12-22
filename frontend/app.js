@@ -398,7 +398,8 @@ function playSfx(name, pitch=1){
 // =================== PRESS FEEDBACK ===================
 // Every button answers a press with a small bounce and a soft tap; a handler that
 // plays its own sound replaces the tap, because the newest sound wins.
-const calmMotion = matchMedia("(prefers-reduced-motion: reduce)");
+const lessMotion = matchMedia("(prefers-reduced-motion: reduce)");
+const calmMotion = { get matches(){ return lessMotion.matches || localStorage.getItem("calm") === "1"; } };
 document.addEventListener("pointerdown", e => {
   const button = e.target.closest?.("button");
   if(!button || button.disabled || calmMotion.matches || !button.animate) return;
@@ -529,14 +530,12 @@ window.openSheet = id => {
   if(!previous) sheetOpener = document.activeElement;
   previous?.classList.remove("open");
   if(id === "editProfileSheet"){
-    const p = getProfile();
-    if(!p) return;
-    for(const [field,key] of Object.entries({name:"name",phone:"phone","car-brand":"carBrand","car-number":"carNumber",bio:"bio"})){
-      qs("ep-"+field).value = p[key] || "";
-    }
+    if(!getProfile()) return;
+    fillProfileEdit();
   }
   playSfx("swipe");
   if(id === "bookingSheet") configureBooking();
+  if(id === "settingsSheet") paintSettings();
   if(id === "createAdSheet") startAdForm();
   if(id === "placesSheet") loadPlaces();
   if(id === "radarSheet") loadRadar();
@@ -564,20 +563,25 @@ document.addEventListener("keydown", event => {
 window.sheetOutside = (e,id)=> { if(e.target.id===id) closeSheet(id); };
 
 // =================== THEME ===================
+function shownTheme(){
+  const chosen = localStorage.getItem("theme") || "dark";
+  if(chosen !== "auto") return chosen === "light" ? "light" : "dark";
+  const tg = window.Telegram?.WebApp?.initData && Telegram.WebApp.colorScheme;
+  return tg || (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
+}
 function applyTheme(){
-  const th = localStorage.getItem("theme") || "dark";
-  const theme = th === "light" ? "light" : "dark";
+  const theme = shownTheme();
   document.documentElement.setAttribute("data-theme", theme);
   const btn = qs("themeBtn");
   if(btn) btn.innerHTML = ICON(theme === "light" ? "sun" : "moon");
   syncTelegramChrome(theme);
 }
-function toggleTheme(){
-  const th = localStorage.getItem("theme") || "dark";
-  const next = th === "light" ? "dark" : "light";
-  localStorage.setItem("theme", next);
+function setTheme(theme){
+  localStorage.setItem("theme", theme);
   revealTheme(applyTheme);
-  playSfx("tap");
+}
+function toggleTheme(){
+  setTheme(shownTheme() === "light" ? "dark" : "light");
   triggerHaptic("light");
 }
 window.toggleTheme = toggleTheme;
@@ -648,7 +652,7 @@ function syncTelegramTheme(){
     if(tgTheme === "dark" || tgTheme === "light"){
       // follow Telegram's theme until the user picks one explicitly
       if(!localStorage.getItem("theme")){
-        localStorage.setItem("theme", tgTheme);
+        localStorage.setItem("theme", "auto");
       }
       applyTheme();
     }
@@ -666,32 +670,21 @@ function updateTelegramBackButton(){
   }catch(e){}
 }
 
-window.tgToggleExpand = ()=>{
-  if(!isTelegramWebApp()) return toast("Ilovani Telegram ichida oching", true);
-  try{
-    Telegram.WebApp.expand();
-    TG_UI.expanded = true;
-    toast("↕️ Expanded");
-  }catch(e){
-    toast("Bu qurilmada ishlamaydi", true);
-  }
-};
-
 window.tgToggleFullscreen = ()=>{
   if(!isTelegramWebApp()) return toast("Ilovani Telegram ichida oching", true);
   try{
     if(TG_UI.fullscreen && Telegram.WebApp.exitFullscreen){
       Telegram.WebApp.exitFullscreen();
       TG_UI.fullscreen = false;
-      toast("🗗 Exit fullscreen");
+      toast("Oddiy ekran");
       return;
     }
     if(Telegram.WebApp.requestFullscreen && Telegram.WebApp.isVersionAtLeast?.("8.0")){
       Telegram.WebApp.requestFullscreen();
       TG_UI.fullscreen = true;
-      toast("⛶ Fullscreen ON");
+      toast("To‘liq ekran yoqildi");
     }else{
-      toast("Fullscreen not supported", true);
+      toast("Telegramni yangilang: bu versiyada to‘liq ekran yo‘q", true);
     }
   }catch(e){
     toast("To‘liq ekran ochilmadi", true);
@@ -724,8 +717,8 @@ window.selectRole = (role)=>{
     setProfile({ ...p, role });
     syncTelegramNotify();
     toast(role === "driver" ? "Rol: haydovchi" : "Rol: yo‘lovchi");
-    nav("home");
-    renderProfileView();
+    if(document.body.dataset.screen === "screen-profile-view") renderProfileView();
+    else nav("home");
     if(role === "driver" && !p.carNumber) openSheet("editProfileSheet"); // passengers look for the car by its plate
     return;
   }
@@ -850,43 +843,6 @@ window.saveProfile = async ()=>{
   nav("home");
   syncTelegramNotify();
   renderProfileView();
-};
-
-// =================== EDIT PROFILE ===================
-window.saveProfileEdit = async ()=>{
-  playSfx("tap");
-  const p = getProfile();
-  if(!p) return;
-
-  let photo = p.photo || "";
-  const f = qs("ep-photo-file")?.files?.[0];
-  if(f){
-    photo = await fileToBase64(f);
-  }
-
-  if(!qs("ep-name").value.trim() || !qs("ep-phone").value.trim()) return toast("Ism va telefonni kiriting", true);
-  const np = {
-    ...p,
-    name: qs("ep-name")?.value.trim(),
-    phone: p.phone,
-    carBrand: qs("ep-car-brand")?.value.trim(),
-    carNumber: qs("ep-car-number")?.value.trim(),
-    bio: qs("ep-bio").value.trim(),
-    photo
-  };
-
-  try{
-    setProfile(np);
-  }catch(e){
-    toast("Rasm juda katta, boshqasini tanlang", true);
-    return;
-  }
-  closeSheet("editProfileSheet");
-  toast("Saqlandi");
-  updateHeroName();
-  await renderProfileView();
-  await loadAds();
-  checkAdmin();
 };
 
 // =================== GEO ===================
@@ -1525,97 +1481,6 @@ async function renderMyAds(){
   }catch(e){
     el.innerHTML = emptyState("alert", "Yuklab bo‘lmadi");
   }
-}
-
-// =================== PROFILE VIEW ===================
-async function renderProfileView(){
-  const p = getProfile();
-  if(!p) return;
-
-  // avatar
-  const avatar = qs("avatar");
-  if(avatar){
-    if(p.photo){
-      avatar.style.backgroundImage = `url('${p.photo.replace(/'/g, "%27")}')`;
-      avatar.innerHTML = "";
-    }else{
-      avatar.style.backgroundImage = "";
-      avatar.innerHTML = ICON("user");
-    }
-  }
-
-  qs("pv-name").textContent = p.name || "—";
-  qs("pv-phone").textContent = p.phone || "—";
-
-  const isDriver = p.role === "driver";
-  qs("carGallery").closest(".panel").hidden = !isDriver;
-  qs("driverDesk").hidden = !isDriver;
-  if(isDriver) loadDriverDesk();
-  qs("pv-car").hidden = !isDriver;
-  qs("pv-car").innerHTML = isDriver
-    ? `${escapeHtml(p.carBrand || "")} ${p.carNumber ? `<span class="plate">${escapeHtml(p.carNumber)}</span>` : ""}`
-    : "Yo‘lovchi";
-
-  qs("pv-rolechip").innerHTML = isDriver ? `${ICON("car")}Haydovchi` : `${ICON("user")}Yo‘lovchi`;
-
-  // load points from backend
-  try{
-    const r = await apiFetch(API + `/api/users/${encodeURIComponent(p.phone)}/stats`);
-    const j = await r.json();
-    const points = j.points || 0;
-    qs("pv-points").textContent = String(points);
-    qs("pv-rating").textContent = j.ratings_count ? Number(j.rating).toFixed(1) : "—";
-    qs("pv-rating-label").textContent = j.ratings_count ? `Reyting · ${j.ratings_count} baho` : "Hali baho yo‘q";
-    qs("pv-tags").replaceChildren(...tagSummary(j.tags).children);
-  }catch(e){
-    qs("pv-points").textContent = "0";
-    qs("pv-rating").textContent = "—";
-    qs("pv-rating-label").textContent = "Reyting";
-  }
-
-  await renderMyAds();
-}
-
-// =================== CAR GALLERY (local demo) ===================
-window.uploadCarPhotos = async ()=>{
-  playSfx("tap");
-  const files = qs("carPhotoFiles")?.files;
-  if(!files || files.length===0){
-    toast("Rasm tanlang", true);
-    return;
-  }
-
-  let gallery = [];
-  try{ gallery = JSON.parse(localStorage.getItem("carGallery")||"[]"); }catch{}
-
-  for(const f of files){
-    gallery.push(await fileToBase64(f, 900));
-  }
-  gallery = gallery.slice(-12); // keep storage bounded
-
-  try{
-    localStorage.setItem("carGallery", JSON.stringify(gallery));
-  }catch(e){
-    toast("Xotira to‘ldi: eski rasmlarni o‘chiring", true);
-    return;
-  }
-  qs("carPhotoFiles").value = "";
-  renderCarGallery();
-  toast("Rasmlar qo‘shildi");
-};
-
-function renderCarGallery(){
-  const box = qs("carGallery");
-  if(!box) return;
-  let gallery = [];
-  try{ gallery = JSON.parse(localStorage.getItem("carGallery")||"[]"); }catch{}
-  box.innerHTML = "";
-  gallery.slice(-12).forEach(src=>{
-    const img = document.createElement("img");
-    img.src = src;
-    img.onclick = ()=> openFullscreen(src);
-    box.appendChild(img);
-  });
 }
 
 function openFullscreen(src){
@@ -2500,7 +2365,7 @@ document.addEventListener("DOMContentLoaded", async ()=>{
   initAdForm();
   checkAdmin();
   updateHeroName();
-  renderCarGallery();
+  initProfile();
 
   initSmart();
   initTravel();
