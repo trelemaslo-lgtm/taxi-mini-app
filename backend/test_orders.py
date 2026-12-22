@@ -670,6 +670,23 @@ class OrderTests(unittest.TestCase):
         notes=lambda uid,phone:self.client.get("/api/notifications?user_phone="+phone,headers=auth_headers(uid)).json["notifications"]
         self.assertEqual((notes(1,"123"),bool(notes(2,"456"))),([],True))   # only one's own
 
+    def test_profile_extras(self):
+        save=lambda uid,**kw:self.client.post("/api/account/profile",json={"name":"Ali",**kw},headers=auth_headers(uid)).status_code
+        photos=lambda uid,p:self.client.post("/api/account/car-photos",json={"photos":p},headers=auth_headers(uid)).status_code
+        seen=lambda phone:self.client.get("/api/profiles/"+phone,headers=auth_headers(1)).json["profile"]
+        self.assertIs(seen("456")["saved"],False)
+        self.assertEqual(save(2,role="driver",cover="rose",features=["mail","ac","hack"]),200)
+        pic="data:image/jpeg;base64,AAAA"
+        self.assertEqual(photos(2,[pic,pic]),200)
+        p=seen("456");self.assertEqual((p["saved"],p["cover"],p["features"],p["car_photos"]),(True,"rose",["ac","mail"],[pic,pic]))
+        save(2,role="driver",cover="<x>")   # nothing usable sent: what was stored stays
+        self.assertEqual((seen("456")["cover"],seen("456")["features"]),("rose",["ac","mail"]))
+        for bad in ("x",[pic]*5,["https://x.uz/a.jpg"],[1],None):self.assertEqual(photos(2,bad),400,bad)
+        save(2,role="client")   # a passenger shows no car
+        self.assertEqual((seen("456")["features"],seen("456")["car_photos"]),([],[]))
+        save(2,role="driver");self.assertEqual(photos(2,[]),200);self.assertEqual(seen("456")["car_photos"],[])
+        self.assertEqual(self.client.post("/api/account/car-photos",json={"photos":[]}).status_code,401)
+
     def test_one_like_per_person(self):
         db.insert_ad({"id":"liked","role":"driver","name":"T","phone":"456","from":"A","to":"B","type":"now","price":"1000","seats":0,"mail":True,"created_at":db.now_ts()})
         like=lambda uid:self.client.post("/api/ads/liked/like",json={},headers=auth_headers(uid)).json

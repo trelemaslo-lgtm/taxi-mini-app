@@ -125,7 +125,7 @@ BOUND_READS = {"api_topics_list","api_ads_list","api_ads_get","api_driver_of_wee
     "api_top_drivers","api_driver_profile","api_driver_reviews","api_news_list","api_news_like","api_banner_get","api_donate","api_donate_overview",
     "api_payment_providers","api_maps_deeplink","api_ads_view","api_ads_like",
     "api_promo_apply","api_ws_ticket","api_account_notify","api_smart_ride","api_smart_location",
-    "api_smart_alert","api_smart_match","api_mark_notifications","api_notifications_clear","api_smart_pin_reset",
+    "api_smart_alert","api_smart_match","api_mark_notifications","api_account_car_photos","api_notifications_clear","api_smart_pin_reset",
     "api_chat_send","api_chat_messages","api_chat_threads","api_account_profile","api_public_profile",
     "api_parcels_create","api_parcels_list","api_schedules_list","api_schedules_create","api_schedules_delete"}
 DRIVER_ACTIONS={"api_orders_respond","api_orders_status","api_driver_availability","api_driver_calendar","api_smart_location","api_schedules_create"}
@@ -291,6 +291,12 @@ def api_chat_threads():
 def api_account_profile():
     """The device keeps the profile; this copy is what other people see."""
     social.save_profile(g.account,request.get_json(force=True) or {})
+    return jsonify(ok=True)
+
+
+@app.post("/api/account/car-photos")
+def api_account_car_photos():
+    social.save_car_photos(g.account["phone"], (request.get_json(force=True) or {}).get("photos"))
     return jsonify(ok=True)
 
 
