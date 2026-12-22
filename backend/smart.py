@@ -152,11 +152,12 @@ def ride_data(order_id, phone):
     with db.get_conn() as conn:
         row=conn.execute("SELECT * FROM smart_rides WHERE order_id=?",(order_id,)).fetchone()
         loc=conn.execute("SELECT lat,lng,accuracy,updated_at FROM ride_locations WHERE order_id=? AND updated_at>=?",(order_id,db.now_ts()-45)).fetchone()
+        coded=bool(row) and row["kind"]!="delivery"   # a parcel changes hands without a code
         result={"order_id":order_id,"status":order["status"],"kind":row["kind"] if row else "ride",
                 "details":row["details"] if row and (phone==order["client_phone"] or order["status"] in ("accepted","on_the_way","done")) else "",
-                "pin_required":bool(row),"pin_locked":bool(row and row["attempts"]>=5),
+                "pin_required":coded,"pin_locked":coded and row["attempts"]>=5,
                 "location":dict(loc) if loc and order["status"] in ("accepted","on_the_way") else None}
-        if row and phone==order["client_phone"] and order["status"]=="accepted":
+        if coded and phone==order["client_phone"] and order["status"]=="accepted":
             result["pin"]=row["pin"]
         return result
 
@@ -167,7 +168,8 @@ def start_ride(order_id, driver, pin):
         order=conn.execute("SELECT * FROM ride_orders WHERE id=? AND driver_phone=? AND status='accepted'",(order_id,driver)).fetchone()
         if not order:return "conflict"
         row=conn.execute("SELECT * FROM smart_rides WHERE order_id=?",(order_id,)).fetchone()
-        if row:
+        parcel=bool(row) and row["kind"]=="delivery"
+        if row and not parcel:
             if row["attempts"]>=5:return "pin_locked"
             if not isinstance(pin,str) or not hmac.compare_digest(row["pin"],pin):
                 conn.execute("UPDATE smart_rides SET attempts=attempts+1 WHERE order_id=?",(order_id,))
@@ -175,7 +177,8 @@ def start_ride(order_id, driver, pin):
         conn.execute("UPDATE ride_orders SET status='on_the_way',updated_at=? WHERE id=?",(db.now_ts(),order_id))
         conn.execute("INSERT INTO order_events(order_id,event_type,actor_phone,payload,created_at) VALUES(?,?,?,?,?)",
                      (order_id,"on_the_way",driver,"",db.now_ts()))
-        notify(conn,order["client_phone"],"Safar boshlandi","Haydovchi safarni boshladi.")
+        if parcel:notify(conn,order["client_phone"],"Posilka yo‘lda",route_text(order["from_place"],order["to_place"])+". Posilkangizni olib ketishdi.","parcels")
+        else:notify(conn,order["client_phone"],"Safar boshlandi","Haydovchi safarni boshladi.")
         return "ok"
 
 

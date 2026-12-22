@@ -332,6 +332,7 @@ class OrderTests(unittest.TestCase):
         self.assertEqual(edit(1),(404,"not_found"))
         self.assertEqual(edit(phone="123"),(403,"identity_mismatch"))
         self.assertEqual(edit(before=None),(400,"invalid_input"))
+        self.assertEqual((edit(mail=True),db.get_ad(aid)["mail"],edit(mail="1"),db.get_ad(aid)["mail"]),((200,None),True,(200,None),False))
         self.assertEqual(edit(topic_id="first-2",price="2000",comment="Yangi",contact_phone=""),(200,None))
         new=db.get_ad(aid)
         self.assertEqual([new[k] for k in ("from","to","price","comment","contact_phone","topic_id","name")],["Toshkent","Samarqand","2000","Yangi","456","first-2","T"])
@@ -343,7 +344,8 @@ class OrderTests(unittest.TestCase):
         self.assertEqual(edit(seats=1,seat_layout=["rear_left"],price="3000"),(200,None))
         self.assertEqual(notes(),["Haydovchi e’lonni o‘zgartirdi"])
         remove=lambda uid,phone:self.client.delete("/api/ads/"+aid,json={"phone":phone},headers=auth_headers(uid)).status_code
-        self.assertEqual([remove(1,"123"),remove(2,"456"),remove(2,"456")],[403,200,403])
+        self.assertEqual([remove(1,"123"),remove(2,"456"),remove(2,"456")],[403,200,200])   # pressing twice is no error
+        self.assertEqual(notes().count("Haydovchi e’lonni o‘chirdi"),1)
         self.assertIn("Haydovchi e’lonni o‘chirdi",notes())
         self.assertIsNone(db.get_ad(aid))
 
@@ -647,6 +649,32 @@ class OrderTests(unittest.TestCase):
         self.assertNotIn(order,[o["id"] for o in self.client.get("/api/parcels",headers=auth_headers(3)).json["parcels"]])   # taken
         self.post(f"/api/orders/{order}/offer",{"client_phone":"123","accept":True})
         self.assertIn("Vali, +998901112233",smart.ride_data(order,"456")["details"])
+        def seen(uid):return {o["id"]:o for o in self.client.get("/api/parcels",headers=auth_headers(uid)).json["parcels"]}
+        self.assertEqual([seen(1)[order]["recipient"],seen(2)[order]["recipient"]],["Vali, +998901112233"]*2)
+        # A parcel is handed over without a code.
+        self.assertEqual([("pin" in smart.ride_data(order,"123")),smart.ride_data(order,"456")["pin_required"]],[False,False])
+        for state in ("on_the_way","done"):
+            self.assertEqual(self.post(f"/api/orders/{order}/status",{"actor_phone":"456","status":state}).status_code,200)
+        titles=[n["title"] for n in self.client.get("/api/notifications?user_phone=123",headers=auth_headers(1)).json["notifications"]]
+        self.assertTrue({"Posilka yo‘lda","Posilka topshirildi"}<=set(titles))
+        # The name and the time are optional; requests whose time has passed leave other people's lists.
+        anytime,late,soon=(send(**kw).json["order"]["id"] for kw in ({"recipient_name":"","ride_time":""},
+            {"ride_time":db.local_time(db.now_ts()-4*3600)},{"ride_time":db.local_time(db.now_ts()-3600)}))
+        self.assertEqual({anytime,late,soon}&seen(2).keys(),{anytime,soon});self.assertIn(late,seen(1))
+        self.assertNotIn("recipient",seen(2)[anytime]);self.assertEqual(seen(1)[anytime]["recipient"],"+998901112233")
+        with db.get_conn() as conn:conn.execute("UPDATE ride_orders SET created_at=created_at-? WHERE id=?",(4*86400,anytime))
+        self.assertNotIn(anytime,seen(2))
+        self.assertEqual(self.client.post(f"/api/orders/{soon}/cancel",json={"actor_phone":"123"},headers=auth_headers(1)).status_code,200)   # no reason needed
+        self.assertNotIn(soon,seen(2))
+        self.assertEqual(self.client.delete("/api/notifications",headers=auth_headers(1)).status_code,200)
+        notes=lambda uid,phone:self.client.get("/api/notifications?user_phone="+phone,headers=auth_headers(uid)).json["notifications"]
+        self.assertEqual((notes(1,"123"),bool(notes(2,"456"))),([],True))   # only one's own
+
+    def test_one_like_per_person(self):
+        db.insert_ad({"id":"liked","role":"driver","name":"T","phone":"456","from":"A","to":"B","type":"now","price":"1000","seats":0,"mail":True,"created_at":db.now_ts()})
+        like=lambda uid:self.client.post("/api/ads/liked/like",json={},headers=auth_headers(uid)).json
+        self.assertEqual([(r["added"],r["points"]) for r in (like(1),like(1),like(2),like(3))],[(True,1),(False,1),(False,1),(True,2)])
+        self.assertIs(self.client.get("/api/ads",headers=auth_headers(1)).json[0]["mail"],True)
 
     def test_timetable(self):
         good={"from":"Ingichka","to":"Samarqand","depart":"07:30","days":[5,1,1],"price":25000,"seats":4}
