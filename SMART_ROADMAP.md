@@ -27,7 +27,7 @@ Taxi AI, routing ETA, background tracking, payments, emergency-service integrati
 ## Tests
 From repo root (backend dependencies plus httpx and Playwright):
 - `python -m unittest discover -s backend -v`
-- `node --check frontend/app.js && node --check frontend/pro.js && node --check frontend/smart.js && node --check frontend/sw.js`
+- `node --check frontend/app.js && node --check frontend/pro.js && node --check frontend/smart.js && node --check frontend/map.js && node --check frontend/home.js && node --check frontend/sw.js`
 - `python tests/pro_browser.py` (Chromium; optional CHROMIUM_PATH)
 The browser test uses signed test Telegram init data, a real Flask test client and isolated SQLite, with simulated device GPS. It does not contact production or deliver actual alerts outside the test database. WebSocket authentication/routing is tested against the actual ASGI application. Map tiles and Telegram SDK networking are excluded.
 
@@ -37,3 +37,7 @@ The browser test uses signed test Telegram init data, a real Flask test client a
 - Parcels (`backend/travel.py`): delivery orders with size, photo and recipient. The recipient is shown only to the driver whose offer was accepted.
 - Timetable: drivers' weekly trips, at most 10 each, shown until the driver deletes them.
 - Calls: Telegram's window can't open `tel:` links, so `frontend/call.html` opens in the phone's browser.
+
+## Home, cards and map
+- `frontend/home.js`: home by role (passengers see drivers, drivers see open orders, parcels and today's trips), tiles, the menu behind the three dots on an ad, order steps, readable dates and the three-page guide shown on the first visit.
+- `frontend/map.js`: town names offered as buttons under route fields, and the map of ads. Leaflet is loaded when a map is first opened, with a second address as a fallback. An ad without coordinates is placed at the town it leaves from; ads whose town is unknown are counted and stay in the list.

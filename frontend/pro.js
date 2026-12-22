@@ -87,6 +87,7 @@ async function decideOffer(id,accept){
 }
 function updateTripIsland(orders,p){
   const el=qs("tripIsland");
+  paintDriverOrders(orders,p);
   const ride=orders.find(o=>(o.client_phone===p.phone || o.driver_phone===p.phone) && ["offered","accepted","on_the_way"].includes(o.status));
   el.hidden=!ride;
   el.replaceChildren();
