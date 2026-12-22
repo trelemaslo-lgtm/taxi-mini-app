@@ -30,3 +30,10 @@ From repo root (backend dependencies plus httpx and Playwright):
 - `node --check frontend/app.js && node --check frontend/pro.js && node --check frontend/smart.js && node --check frontend/sw.js`
 - `python tests/pro_browser.py` (Chromium; optional CHROMIUM_PATH)
 The browser test uses signed test Telegram init data, a real Flask test client and isolated SQLite, with simulated device GPS. It does not contact production or deliver actual alerts outside the test database. WebSocket authentication/routing is tested against the actual ASGI application. Map tiles and Telegram SDK networking are excluded.
+
+## Bot orders, parcels and timetable
+
+- Bot orders (`backend/bot.py`): Telegram posts messages to `/api/bot/webhook`, checked with a secret derived from the bot token. An admin switches this on in the admin panel; it takes the bot away from any other program that reads its messages. A person confirms every order with a button.
+- Parcels (`backend/travel.py`): delivery orders with size, photo and recipient. The recipient is shown only to the driver whose offer was accepted.
+- Timetable: drivers' weekly trips, at most 10 each, shown until the driver deletes them.
+- Calls: Telegram's window can't open `tel:` links, so `frontend/call.html` opens in the phone's browser.

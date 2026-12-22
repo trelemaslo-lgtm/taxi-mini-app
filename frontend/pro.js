@@ -97,7 +97,7 @@ function updateTripIsland(orders,p){
   label.textContent=orderStatusLabel(ride.status)+" · "+ride.from+" → "+ride.to;
   b.innerHTML=ICON("route");
   b.append(label);
-  b.onclick=()=>["accepted","on_the_way"].includes(ride.status)?openSmartRide(ride.id,ride.driver_phone===p.phone):showActivity("ordersList",true);
+  b.onclick=()=>["accepted","on_the_way"].includes(ride.status)?openSmartRide(ride.id,ride.driver_phone===p.phone):ride.service_kind==="delivery"?openParcels():showActivity("ordersList",true);
   el.append(b);
 }
 function loadPlaces(){

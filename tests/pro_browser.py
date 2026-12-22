@@ -50,7 +50,7 @@ with tempfile.TemporaryDirectory() as folder:
             uid=1 if phone=="123" else 2
             init=signed_data(uid)
             p.add_init_script("window.WebSocket=class{static OPEN=1;readyState=3;send(){}close(){}}")   # nobody is online
-            p.add_init_script(f"window.Telegram={{WebApp:{{initData:{json.dumps(init)},initDataUnsafe:{{user:{{id:{uid}}}}},ready:()=>{{}},expand:()=>{{}},requestWriteAccess:cb=>{{window.writeAsked=(window.writeAsked||0)+1;cb(true)}}}}}};localStorage.role='{role}';localStorage.profile=JSON.stringify({{name:'Test {role}',role:'{role}',phone:'{phone}',telegram_id:'{uid}'}});localStorage.sfx='0'")
+            p.add_init_script(f"window.Telegram={{WebApp:{{initData:{json.dumps(init)},initDataUnsafe:{{user:{{id:{uid}}}}},ready:()=>{{}},expand:()=>{{}},openLink:(u,o)=>{{window.opened=u}},requestWriteAccess:cb=>{{window.writeAsked=(window.writeAsked||0)+1;cb(true)}}}}}};localStorage.role='{role}';localStorage.profile=JSON.stringify({{name:'Test {role}',role:'{role}',phone:'{phone}',telegram_id:'{uid}'}});localStorage.sfx='0'")
             p.goto("https://test.local/")
             p.wait_for_timeout(1000)
             return p
@@ -228,6 +228,69 @@ with tempfile.TemporaryDirectory() as folder:
         passenger.locator("#cards .card-name").wait_for()
         driver.click(".chat-head .icon-btn")
         driver.locator("#screen-chats.active").wait_for()
+        # Telegram can't open tel: links, so the call starts from a page in the phone's browser.
+        passenger.click("#cards .action.call")
+        passenger.locator("#callNumber:visible",has_text="456").wait_for()
+        shot(passenger,"call")
+        passenger.click("#callStart")
+        assert passenger.evaluate("opened")=="https://test.local/call.html#456"
+        passenger.keyboard.press("Escape")
+        page_call=browser.new_page(service_workers="block");page_call.route("**/*",route);page_call.set_default_timeout(10000)
+        page_call.add_init_script("window.dest=[];navigation.addEventListener('navigate',e=>{if(e.destination.url.startsWith('tel:')){dest.push(e.destination.url);e.preventDefault()}})")   # no real call
+        page_call.goto("https://test.local/call.html#+998901112233")
+        page_call.wait_for_function("dest[0]==='tel:+998901112233'")   # starts by itself
+        page_call.click("#call")
+        assert page_call.evaluate("dest.length")==2
+        page_call.goto("about:blank");page_call.goto("https://test.local/call.html#javascript:alert(1)")
+        assert page_call.locator("#call").count()==0
+        page_call.close()
+        assert passenger.evaluate("getComputedStyle(qs('cards')).touchAction")=="manipulation"
+        # Timetable: the driver adds a regular trip and the passenger finds it.
+        driver.evaluate("openSchedule()")
+        driver.click("#addSchedule")
+        for field,value in (("from","Ingichka"),("to","Samarqand"),("time","07:30"),("price","25 000")): driver.fill("#sch-"+field,value)
+        shot(driver,"schedule_form")
+        driver.click("#saveSchedule")
+        driver.locator("#scheduleList .table-row [aria-label='Qatnovni o‘chirish']").wait_for()
+        passenger.click(".pro-tile[onclick='openSchedule()']")
+        passenger.locator("#scheduleList .table-row",has_text="07:30").wait_for()
+        passenger.click("#scheduleDays button:nth-child(2)")
+        passenger.fill("#scheduleSearch","samarq")
+        assert "Ali Valiyev" in passenger.inner_text("#scheduleList") and "25 000" in passenger.inner_text("#scheduleList")
+        assert passenger.locator("#addSchedule").is_hidden()
+        shot(passenger,"schedule")
+        passenger.fill("#scheduleSearch","Buxoro")
+        assert passenger.locator("#scheduleList .table-row").count()==0
+        # Parcel with a photo: the driver sees the photo but not the recipient, and makes an offer.
+        passenger.evaluate("openParcels()")
+        passenger.click("#screen-parcels .btn.primary")
+        passenger.click("#parSizes button:nth-child(2)")
+        for field,value in (("from","Ingichka"),("to","Samarqand"),("item","Kitoblar"),("name","Vali"),("phone","+998 90 111 22 33"),("price","20 000")): passenger.fill("#par-"+field,value)
+        passenger.click("#parcelSheet .time-options button")
+        import base64
+        passenger.set_input_files("#par-photo",{"name":"a.png","mimeType":"image/png","buffer":base64.b64decode(passenger.evaluate("(()=>{const c=document.createElement('canvas');c.width=c.height=600;const x=c.getContext('2d');x.fillStyle='#b5763a';x.fillRect(0,0,600,600);x.fillStyle='#e8c08a';x.fillRect(250,0,100,600);return c.toDataURL().split(',')[1]})()"))})
+        shot(passenger,"parcel_form")
+        passenger.check("#par-consent")
+        passenger.click("#sendParcel")
+        passenger.locator("#parcelList .card",has_text="Kitoblar").wait_for()
+        driver.evaluate("openParcels()")
+        parcel=driver.locator("#parcelList .card",has_text="Kitoblar")
+        parcel.locator("button.parcel-photo").wait_for()
+        assert "Vali" not in parcel.inner_text() and "O‘rta" in parcel.inner_text()
+        shot(driver,"parcels")
+        parcel.locator("input[id^=offer]").fill("25000")
+        parcel.locator("button[onclick*=accept]").click()
+        driver.locator("#parcelList .badge",has_text="Taklif").first.wait_for()
+        passenger.evaluate("loadParcels()")
+        passenger.click("#parcelList button[onclick*='decideOffer'][onclick*='true']")
+        passenger.locator("#parcelList .smart-hub").wait_for()
+        driver.evaluate("loadParcels()")
+        driver.click("#parcelList .smart-hub")
+        driver.locator("#smartDetails",has_text="Vali, +998 90 111 22 33").wait_for()
+        driver.keyboard.press("Escape")
+        passenger.click("#navHome")
+        passenger.locator("#cards .card-name").wait_for()
+        assert passenger.locator("#ordersList .card",has_text="Kitoblar").count()==0
         driver.click("#navProfile")
         driver.wait_for_timeout(450)
         assert "25 000" in driver.inner_text("#driverMetrics")
@@ -251,12 +314,15 @@ with tempfile.TemporaryDirectory() as folder:
         passenger.keyboard.press("Escape")
         for width in (320,375,390,430,768):
             passenger.set_viewport_size({"width":width,"height":750})
-            for sheet in ("createAdSheet","radarSheet","placesSheet","createOrderSheet","bookingSheet","matchSheet","smartRideSheet"):
+            for sheet in ("createAdSheet","radarSheet","placesSheet","createOrderSheet","bookingSheet","matchSheet","smartRideSheet","callSheet","parcelSheet","scheduleSheet"):
                 passenger.evaluate("id=>openSheet(id)",sheet)
                 passenger.wait_for_timeout(400)
                 assert passenger.evaluate("document.documentElement.scrollWidth") == width
                 assert passenger.evaluate("()=>{const e=document.querySelector('.open .sheet-body');return e.scrollWidth<=e.clientWidth+1}"), (width,sheet)
             passenger.keyboard.press("Escape")
+            for screen in ("openSchedule()","openParcels()"):
+                passenger.evaluate(screen);passenger.wait_for_timeout(300)
+                assert passenger.evaluate("document.documentElement.scrollWidth")==width,(width,screen)
         # A new passenger signs in by sharing the Telegram contact, with no admin involved.
         fresh=browser.new_page(viewport={"width":375,"height":812},service_workers="block")
         fresh.on("pageerror", lambda e: errors.append(str(e)))

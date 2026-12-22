@@ -9,6 +9,7 @@ import smart
 
 # Tests never write to real Telegram users.
 smart.deliver=lambda chat_ids,text,screen="":None
+smart.telegram_later=lambda method,data:None
 import social
 social.later=lambda function,*args:None
 # Nor do they touch the real database: SQLite, or a throw-away local Postgres.
