@@ -1,4 +1,5 @@
 """Stored chat messages and the profiles people show each other."""
+import json
 import re
 import threading
 
@@ -8,6 +9,11 @@ import smart
 KEEP_SECONDS = 30*86400
 NOTIFY_AFTER = 8   # seconds; someone with the chat open has read the message by then
 PHOTO = re.compile(r"https://[^\s\"'()\\<>]{1,500}|data:image/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]{1,100000}")
+
+
+COVERS = {"sea", "sunset", "forest", "night", "rose", "gold"}
+FEATURES = ("ac", "trunk", "nosmoke", "child", "door", "mail", "charger", "quiet")
+CAR_PHOTOS = 4
 
 
 def init():
@@ -22,6 +28,9 @@ def init():
         CREATE TABLE IF NOT EXISTS user_profiles (
           phone TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL, car_brand TEXT NOT NULL,
           car_number TEXT NOT NULL, photo TEXT NOT NULL, bio TEXT NOT NULL, updated_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS profile_extras (
+          phone TEXT PRIMARY KEY, cover TEXT NOT NULL DEFAULT '', features TEXT NOT NULL DEFAULT '', car_photos TEXT NOT NULL DEFAULT '[]'
         );
         """)
 
@@ -129,6 +138,24 @@ def save_profile(account, data):
         conn.execute("""INSERT INTO user_profiles VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(phone) DO UPDATE SET name=excluded.name,
             role=excluded.role,car_brand=excluded.car_brand,car_number=excluded.car_number,photo=excluded.photo,
             bio=excluded.bio,updated_at=excluded.updated_at""", values)
+        # An older copy of the app sends neither: what is stored stays.
+        if data.get("cover") in COVERS:
+            save_extra(conn, account["phone"], "cover", data["cover"])
+        if driver and isinstance(data.get("features"), list):
+            save_extra(conn, account["phone"], "features", ",".join(f for f in FEATURES if f in data["features"]))
+
+
+def save_extra(conn, phone, column, value):
+    conn.execute(f"INSERT INTO profile_extras(phone,{column}) VALUES(?,?) ON CONFLICT(phone) DO UPDATE SET {column}=excluded.{column}", (phone, value))
+
+
+def save_car_photos(phone, photos):
+    """The pictures a driver chose to show to passengers; an empty list hides them."""
+    if not isinstance(photos, list) or len(photos) > CAR_PHOTOS or not all(
+            isinstance(p, str) and p.startswith("data:") and PHOTO.fullmatch(p) for p in photos):
+        raise ValueError("invalid_photos")
+    with db.get_conn() as conn:
+        save_extra(conn, phone, "car_photos", json.dumps(photos))
 
 
 def public_profile(phone):
@@ -138,6 +165,7 @@ def public_profile(phone):
         if not account:
             return None
         saved = conn.execute("SELECT * FROM user_profiles WHERE phone=?", (phone,)).fetchone()
+        extra = conn.execute("SELECT * FROM profile_extras WHERE phone=?", (phone,)).fetchone()
         trips = conn.execute("SELECT COUNT(*) c FROM ride_orders WHERE status='done' AND (driver_phone=? OR client_phone=?)", (phone, phone)).fetchone()["c"]
         reviews = conn.execute("SELECT rating,comment,created_at FROM reviews WHERE driver_phone=? AND order_id IS NOT NULL ORDER BY created_at DESC LIMIT 10", (phone,)).fetchall()
     stats = db.stats_for([phone])[phone]
@@ -145,6 +173,9 @@ def public_profile(phone):
     role = saved["role"] if saved else (ads[0]["role"] if ads else "client")
     return {"phone": phone, **people([phone])[phone], "role": role,
             "car_brand": saved["car_brand"] if saved else "", "car_number": saved["car_number"] if saved else "",
+            "saved": bool(saved), "cover": extra["cover"] if extra else "",
+            "features": extra["features"].split(",") if extra and extra["features"] and role == "driver" else [],
+            "car_photos": json.loads(extra["car_photos"]) if extra and role == "driver" else [],
             "bio": saved["bio"] if saved else "", "since": account["approved_at"], "trips": trips,
             "verified": role == "driver" and smart.driver_verified(phone),
             **{k: stats[k] for k in ("rating", "ratings_count", "points", "tags")},

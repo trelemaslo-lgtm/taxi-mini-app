@@ -1,5 +1,5 @@
 // Bump this when you deploy changes you need every user to pick up immediately.
-const CACHE_NAME = 'ingichka-taxi-v18';
+const CACHE_NAME = 'ingichka-taxi-v19';
 
 // NOTE: `_redirects` is a hosting config file and is not served publicly (404),
 // which made cache.addAll() reject and the service worker never installed.
@@ -12,6 +12,7 @@ const STATIC_ASSETS = [
   './smart.js',
   './social.js',
   './motion.js',
+  './profile.js',
   './travel.js',
   './map.js',
   './home.js',

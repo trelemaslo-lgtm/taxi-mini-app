@@ -71,6 +71,7 @@ async function startAuthenticatedApp(){
     updateHeroName();
     syncPublicProfile();
     showBanner();
+    if(!getProfile()){await restoreProfile();updateHeroName();}
     if(getProfile()){if(!openFromLink())await nav("home");}
     else showScreen("screen-role");
     checkAdmin();

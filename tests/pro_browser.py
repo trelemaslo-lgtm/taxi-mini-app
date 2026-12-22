@@ -399,6 +399,76 @@ with tempfile.TemporaryDirectory() as folder:
         driver.fill("#driverExpense","10000")
         driver.locator("#driverExpense").press("Tab")
         assert "35 000" in driver.inner_text("#driverNet")
+        # A driver fills in the profile; a passenger sees it.
+        assert driver.inner_text("#pv-trips")=="2"
+        driver.evaluate("scrollTo(0,0)");shot(driver,"me")
+        driver.locator("#pv-medals").scroll_into_view_if_needed();shot(driver,"me_more")
+        driver.click(".me-actions button")
+        driver.fill("#ep-car-number","");driver.locator("#ep-car-number").press_sequentially("01b123cc")
+        assert driver.input_value("#ep-car-number")=="01 B 123 CC"
+        driver.locator("#epCars button",has_text="Gentra").click()
+        driver.locator("#epFeatures button",has_text="Konditsioner").click()
+        driver.click("#epCovers [data-cover='rose']")
+        shot(driver,"me_edit")
+        picture=base64.b64decode(driver.evaluate("(()=>{const c=document.createElement('canvas');c.width=900;c.height=600;const x=c.getContext('2d');x.fillStyle='#27a';x.fillRect(0,0,450,600);x.fillStyle='#c33';x.fillRect(450,0,450,600);return c.toDataURL().split(',')[1]})()"))
+        driver.set_input_files("#ep-photo-file",{"name":"me.png","mimeType":"image/png","buffer":picture})
+        driver.locator("#epCrop").wait_for()
+        middle=lambda:driver.evaluate("[...qs('epCanvas').getContext('2d').getImageData(100,320,1,1).data].slice(0,3)")
+        assert all(abs(a-b)<6 for a,b in zip(middle(),(34,119,170))),middle()
+        box=driver.locator("#epCanvas").bounding_box()
+        driver.mouse.move(box["x"]+250,box["y"]+150);driver.mouse.down();driver.mouse.move(box["x"]+20,box["y"]+150,steps=4);driver.mouse.up()
+        shot(driver,"me_crop")
+        driver.locator("#epZoom").fill("2")
+        assert driver.evaluate("crop.zoom")==2
+        driver.locator("#epCrop button",has_text="Tayyor").click()
+        assert driver.evaluate("edit.photo").startswith("data:image/jpeg")
+        driver.locator(".save-bar button").click()
+        driver.locator("#pv-features",has_text="Konditsioner").wait_for()
+        assert "01 B 123 CC" in driver.inner_text("#pv-car") and driver.get_attribute("#pv-cover","data-cover")=="rose"
+        seen=lambda:social.public_profile("456")
+        driver.wait_for_timeout(300)
+        assert (seen()["car_brand"],seen()["cover"],seen()["features"],seen()["car_photos"])==("Gentra","rose",["ac"],[])
+        # Car pictures stay on the phone until the driver shows them; each can be removed.
+        driver.set_input_files("#carPhotoFiles",[{"name":f"{n}.png","mimeType":"image/png","buffer":picture} for n in "ab"])
+        driver.locator("#carGallery .car-photo").nth(1).wait_for()
+        driver.wait_for_timeout(300)
+        assert seen()["car_photos"]==[]
+        driver.locator("#carPanel .switch").click()
+        driver.locator(".toast",has_text="ko‘radi").wait_for()
+        assert len(seen()["car_photos"])==2
+        driver.locator("#carPanel").scroll_into_view_if_needed();shot(driver,"me_car")
+        passenger.evaluate("openProfile('456')")
+        passenger.locator("#publicProfileBody .car-strip button").first.wait_for()
+        assert "Konditsioner" in passenger.inner_text("#publicProfileBody")
+        shot(passenger,"profile_new")
+        passenger.keyboard.press("Escape")
+        driver.once("dialog",lambda d:d.accept())
+        driver.locator("#carGallery .car-photo button").first.click()
+        driver.wait_for_timeout(500)
+        assert len(seen()["car_photos"])==1
+        # The role is changed on the spot, without leaving the profile.
+        driver.click("#roleSwitch [data-role='client']")
+        driver.locator("#carPanel").wait_for(state="hidden")
+        assert driver.evaluate("document.body.dataset.screen")=="screen-profile-view" and driver.evaluate("getProfile().role")=="client"
+        driver.click("#roleSwitch [data-role='driver']")
+        driver.locator("#carPanel").wait_for()
+        # Settings: theme, less motion.
+        driver.click("#pv-cover .icon-btn")
+        shot(driver,"settings")
+        driver.click("#themeSwitch [data-theme='light']")
+        driver.wait_for_timeout(700)
+        assert driver.get_attribute("html","data-theme")=="light"
+        shot(driver,"settings_light")
+        driver.locator("#settingsSheet label.list-row",has_text="Kam harakat").click()
+        assert driver.evaluate("calmMotion.matches") and driver.get_attribute("html","data-calm")=="on"
+        driver.locator("#settingsSheet label.list-row",has_text="Kam harakat").click()
+        driver.keyboard.press("Escape")
+        driver.evaluate("scrollTo(0,0)");shot(driver,"me_light")
+        driver.evaluate("setTheme('dark')")
+        # A new phone: the profile comes back by itself.
+        driver.evaluate("localStorage.removeItem('profile');localStorage.removeItem('role');startAuthenticatedApp()")
+        driver.locator("#screen-home.active").wait_for()
+        assert driver.evaluate("[getProfile().name,getProfile().role,getProfile().carNumber,getProfile().cover]")==["Ali Valiyev","driver","01 B 123 CC","rose"]
         passenger.evaluate("openSheet('matchSheet')")
         passenger.fill("#matchFrom","Ingichka")
         passenger.fill("#matchTo","Samarqand")
@@ -415,13 +485,13 @@ with tempfile.TemporaryDirectory() as folder:
         passenger.keyboard.press("Escape")
         for width in (320,375,390,430,768):
             passenger.set_viewport_size({"width":width,"height":750})
-            for sheet in ("createAdSheet","radarSheet","placesSheet","createOrderSheet","bookingSheet","matchSheet","smartRideSheet","callSheet","parcelSheet","scheduleSheet","moreSheet","cardMenuSheet","introSheet","topicSheet","donateSheet"):
+            for sheet in ("createAdSheet","radarSheet","placesSheet","createOrderSheet","bookingSheet","matchSheet","smartRideSheet","callSheet","parcelSheet","scheduleSheet","moreSheet","cardMenuSheet","introSheet","topicSheet","donateSheet","editProfileSheet","settingsSheet"):
                 passenger.evaluate("id=>openSheet(id)",sheet)
                 passenger.wait_for_timeout(120)
                 assert passenger.evaluate("document.documentElement.scrollWidth") == width
                 assert passenger.evaluate("()=>{const e=document.querySelector('.open .sheet-body');return e.scrollWidth<=e.clientWidth+1}"), (width,sheet)
             passenger.keyboard.press("Escape")
-            for screen in ("openSchedule()","openParcels()","nav('map')",f"openTopic('{T}')","nav('home')"):
+            for screen in ("openSchedule()","openParcels()","nav('map')","nav('profile')",f"openTopic('{T}')","nav('home')"):
                 passenger.evaluate(screen);passenger.wait_for_timeout(300)
                 assert passenger.evaluate("document.documentElement.scrollWidth")==width,(width,screen)
         # A new passenger signs in by sharing the Telegram contact, with no admin involved.

@@ -267,7 +267,7 @@ async function syncPublicProfile(){
   try{
     const photo = await smallPhoto(p.photo).catch(()=>"");
     await apiFetch(API + "/api/account/profile", { method:"POST", headers:{"Content-Type":"application/json"},
-      body: JSON.stringify({ name:p.name, role:p.role, carBrand:p.carBrand, carNumber:p.carNumber, photo, bio:p.bio }) });
+      body: JSON.stringify({ name:p.name, role:p.role, carBrand:p.carBrand, carNumber:p.carNumber, photo, bio:p.bio, cover:p.cover, features:p.features }) });
   }catch(e){ /* sent again on the next start */ }
 }
 let profileAsked = 0;
@@ -289,24 +289,40 @@ function paintPublicProfile(body, p, name){
   const since = new Date(p.since*1000).toLocaleDateString("ru-RU", {month:"2-digit", year:"numeric"});
   const stat = (icon, tint, value, label) => `<div class="stat"><div class="stat-ico ${tint}">${ICON(icon)}</div><div><div class="stat-value">${escapeHtml(value)}</div><div class="stat-label">${escapeHtml(label)}</div></div></div>`;
   body.innerHTML = `
+    <div class="profile-cover pub-cover" data-cover="${escapeHtml(p.cover || "sea")}"></div>
     <div class="pub-head">
       ${avatarHtml(p, "xl" + (driver ? " driver" : ""))}
       <div class="p-name">${escapeHtml(p.name)}${p.verified ? ' <span class="verified-mark" title="Admin tasdiqlagan">✓</span>' : ""}</div>
       <div class="pub-sub"><span class="role-chip">${ICON(driver ? "car" : "user")}${driver ? "Haydovchi" : "Yo‘lovchi"}</span><span>${since} dan beri</span></div>
       ${driver && (p.car_brand || p.car_number) ? `<div class="pub-car">${escapeHtml(p.car_brand)} ${p.car_number ? `<span class="plate">${escapeHtml(p.car_number)}</span>` : ""}</div>` : ""}
       ${p.bio ? `<p class="pub-bio">${escapeHtml(p.bio)}</p>` : ""}
+      ${p.features.length ? `<div class="feature-row">${featureTags(p.features)}</div>` : ""}
     </div>
     <div class="pub-stats">
       ${stat("star", "amber", p.ratings_count ? Number(p.rating).toFixed(1) : "—", p.ratings_count ? `${p.ratings_count} baho` : "Baho yo‘q")}
       ${stat("route", "blue", String(p.trips), "Safar")}
       ${stat("trophy", "accent", String(p.points), "Ball")}
     </div>`;
+  if(p.car_photos.length){
+    const strip = document.createElement("div");
+    strip.className = "car-strip";
+    strip.append(...p.car_photos.map((src, i) => {
+      const b = document.createElement("button");
+      b.style.backgroundImage = `url('${src}')`;
+      b.setAttribute("aria-label", `Mashina rasmi ${i + 1}`);
+      b.onclick = ()=> openFullscreen(src);
+      return b;
+    }));
+    body.append(strip);
+  }
+  const medals = badgesOf(p).filter(b => b[3] >= b[4]);
+  if(medals.length) body.insertAdjacentHTML("beforeend", `<div class="medals">${medals.map(badgeHtml).join("")}</div>`);
   const tags = tagSummary(p.tags);
   if(tags.children.length) body.append(tags);
   if(own){
     const hint = document.createElement("p");
     hint.className = "hint";
-    hint.textContent = "Boshqalar sizni shunday ko‘radi. O‘zgartirish: Profil → Profilni tahrirlash.";
+    hint.textContent = "Boshqalar sizni shunday ko‘radi. O‘zgartirish: Profil → Tahrirlash.";
     body.append(hint);
   }else{
     const row = document.createElement("div"), write = document.createElement("button"), call = document.createElement("button");
@@ -332,8 +348,6 @@ function paintPublicProfile(body, p, name){
     }
   }
   if(p.reviews.length){
-    body.insertAdjacentHTML("beforeend", listTitle("star", "So‘nggi baholar") + p.reviews.map(v => `
-      <div class="review"><span class="review-stars" aria-label="${v.rating} yulduz">${"★".repeat(v.rating)}<i>${"★".repeat(5-v.rating)}</i></span>
-      <span>${escapeHtml(v.tags.map(k => RATE_TAGS[k]).filter(Boolean).join(", ") || "Izohsiz")}</span><small>${escapeHtml(timeAgo(v.ts))}</small></div>`).join(""));
+    body.insertAdjacentHTML("beforeend", listTitle("star", "So‘nggi baholar") + p.reviews.map(reviewHtml).join(""));
   }
 }

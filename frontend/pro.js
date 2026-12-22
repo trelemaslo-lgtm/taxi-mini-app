@@ -193,7 +193,7 @@ async function loadDriverDesk(){
     const chart=qs("weeklyChart");chart.replaceChildren();
     const days=Array.from({length:7},(_,i)=>{
       const date=new Date();date.setDate(date.getDate()-6+i);
-      return {label:date.toLocaleDateString("uz-UZ",{weekday:"short"}),amount:total(completed.filter(o=>localDay(o.updated_at)===localDay(date.getTime()/1000)))};
+      return {label:DAY_NAMES[weekday(date)-1],amount:total(completed.filter(o=>localDay(o.updated_at)===localDay(date.getTime()/1000)))};
     });
     const max=Math.max(1,...days.map(d=>d.amount));
     for(const day of days){
