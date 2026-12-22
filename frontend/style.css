@@ -1486,6 +1486,17 @@ html[data-theme="dark"] .leaflet-tile-pane{ filter: invert(.88) hue-rotate(180de
 #topPreview{ display: grid; justify-items: center; }
 #topPreview .topic{ width: 100%; pointer-events: none; }
 #topPreview .pop .topic-ico i{ animation: topicPop .5s var(--spring); }
+#adMail{ width: 100%; min-height: 58px; padding: 8px 16px; justify-content: flex-start; gap: 14px; text-align: left; }
+#adMail .i{ width: 26px; height: 26px; }
+#adMail b{ display: block; font-size: 16px; }
+.badge.mail{ color: var(--text); background: color-mix(in srgb,var(--violet) 26%,var(--surface)); }
+.parcel-to{ display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; }
+.parcel-to span{ min-width: 0; font-size: 16px; overflow-wrap: anywhere; }
+.parcel-to small{ display: block; font-size: 14px; color: var(--muted); }
+.parcel-to .btn{ flex: none; }
+#parMore summary .i{ width: 20px; height: 20px; color: var(--muted); transition: transform .2s; }
+#parMore[open] summary .i{ transform: rotate(90deg); }
+#parMore summary{ min-height: 44px; display: flex; align-items: center; justify-content: space-between; font-size: 15px; font-weight: 700; cursor: pointer; }
 .ad-opts.two{ grid-template-columns: 1fr 1fr; }
 .emoji-grid{ display: grid; grid-template-columns: repeat(6,minmax(0,1fr)); gap: 6px; }
 .emoji-grid img{ display: block; width: 38px; height: 38px; }

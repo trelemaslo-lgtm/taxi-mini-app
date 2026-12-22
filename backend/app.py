@@ -125,7 +125,7 @@ BOUND_READS = {"api_topics_list","api_ads_list","api_ads_get","api_driver_of_wee
     "api_top_drivers","api_driver_profile","api_driver_reviews","api_news_list","api_news_like","api_banner_get","api_donate","api_donate_overview",
     "api_payment_providers","api_maps_deeplink","api_ads_view","api_ads_like",
     "api_promo_apply","api_ws_ticket","api_account_notify","api_smart_ride","api_smart_location",
-    "api_smart_alert","api_smart_match","api_mark_notifications","api_smart_pin_reset",
+    "api_smart_alert","api_smart_match","api_mark_notifications","api_notifications_clear","api_smart_pin_reset",
     "api_chat_send","api_chat_messages","api_chat_threads","api_account_profile","api_public_profile",
     "api_parcels_create","api_parcels_list","api_schedules_list","api_schedules_create","api_schedules_delete"}
 DRIVER_ACTIONS={"api_orders_respond","api_orders_status","api_driver_availability","api_driver_calendar","api_smart_location","api_schedules_create"}
@@ -466,7 +466,7 @@ def ad_fields(data, role):
             return None, "invalid_contact_phone"
         contact = "+" + ("998" if len(digits) == 9 else "") + digits
     return {"from": places[0], "to": places[1], "type": str(data["type"]), "price": price, "seats": seats, "seat_layout": layout,
-            "comment": str(data.get("comment") or ""), "topic_id": topic["id"], "contact_phone": contact or None}, None
+            "comment": str(data.get("comment") or ""), "topic_id": topic["id"], "contact_phone": contact or None, "mail": data.get("mail") is True}, None
 
 
 @app.post("/api/ads")
@@ -548,9 +548,9 @@ def api_ads_like(ad_id):
     if not ad:
         return jsonify({"ok": False, "error": "not_found"}), 404
 
-    # Like adds point to owner
-    db.add_like(ad_id, ad["phone"])
-    return jsonify({"ok": True, "points": db.get_user_stats(ad["phone"])["points"]})
+    me = g.account["phone"]
+    added = ad["phone"] != me and db.add_like(ad_id, ad["phone"], me)
+    return jsonify({"ok": True, "added": added, "points": db.get_user_stats(ad["phone"])["points"]})
 
 
 @app.post("/api/ads/<ad_id>/seats")
@@ -668,7 +668,7 @@ def api_parcels_list():
     # Whoever is heading that way may carry a parcel, also with the passenger role switched on.
     phone=g.account["phone"]
     own,others=([o for o in orders_for(phone,role) if o["service_kind"]=="delivery"][:30] for role in ("client","driver"))
-    return jsonify(ok=True,parcels=travel.add_parcels(own+(others if g.account["driver_allowed"] else [])))
+    return jsonify(ok=True,parcels=travel.add_parcels(own+(others if g.account["driver_allowed"] else []),phone))
 
 
 @app.get("/api/schedules")
@@ -799,8 +799,6 @@ def api_orders_cancel(order_id):
     reason = str(data.get("reason", "")).strip()
     if not actor_phone:
         return jsonify({"ok": False, "error": "missing_actor_phone"}), 400
-    if not reason:
-        return jsonify({"ok": False, "error": "missing_reason"}), 400
 
     order = db.cancel_order(order_id, actor_phone=actor_phone, reason=reason)
     if not order:
@@ -1081,6 +1079,12 @@ def api_notifications_push():
 def api_notifications_list():
     user_phone = str(request.args.get("user_phone", "")).strip()
     return jsonify({"ok": True, "notifications": db.list_notifications(user_phone)})
+
+
+@app.delete("/api/notifications")
+def api_notifications_clear():
+    db.clear_notifications(g.account["phone"])
+    return jsonify({"ok": True})
 
 
 @app.post("/api/bookings")

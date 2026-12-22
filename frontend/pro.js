@@ -98,7 +98,7 @@ function updateTripIsland(orders,p){
   label.textContent=orderStatusLabel(ride.status)+" · "+ride.from+" → "+ride.to;
   b.innerHTML=ICON("route");
   b.append(label);
-  b.onclick=()=>["accepted","on_the_way"].includes(ride.status)?openSmartRide(ride.id,ride.driver_phone===p.phone):ride.service_kind==="delivery"?openParcels():showActivity("ordersList",true);
+  b.onclick=()=>ride.service_kind==="delivery"?openParcels():["accepted","on_the_way"].includes(ride.status)?openSmartRide(ride.id,ride.driver_phone===p.phone):showActivity("ordersList",true);
   el.append(b);
 }
 function loadPlaces(){
@@ -226,7 +226,7 @@ function initPro(){
     if(Number.isSafeInteger(n)&&n>=0)writePreference("expense:"+localDay(Date.now()/1000),n);
   };
   window.addEventListener("online",()=>{if(getProfile()){loadAds();loadOrders();}scheduleChatReconnect();});
-  setInterval(()=>{
+  const refresh=()=>{
     if(document.visibilityState==="visible" && ["screen-home","screen-topic"].includes(document.body.dataset.screen) && navigator.onLine && getProfile()){
       loadAds();
       // Do not replace interactive inputs in an active orders list while typing.
@@ -234,11 +234,15 @@ function initPro(){
         apiFetch(API+"/api/orders?role="+encodeURIComponent(getProfile().role)+"&phone="+encodeURIComponent(getProfile().phone)).then(r=>r.ok?r.json():[]).then(o=>{if(Array.isArray(o))updateTripIsland(o,getProfile());}).catch(()=>{});
       }
     }
-  },60000);
+    if(document.visibilityState==="visible" && document.body.dataset.screen==="screen-parcels" && navigator.onLine &&
+      ![...qs("parcelList").querySelectorAll("input")].some(i=>i.value || i===document.activeElement))loadParcels();
+  };
+  setInterval(refresh,30000);
+  document.addEventListener("visibilitychange",refresh);
 }
 
 async function shareTrip(order){
-  const text="Ingichka Taksi · "+order.from+" → "+order.to+"\nVaqt: "+String(order.ride_time).replace("T"," ")+"\nHolat: "+orderStatusLabel(order.status)+"\nSafar holati ulashilgan paytdagi ma’lumot.";
+  const text="Ingichka Taksi · "+order.from+" → "+order.to+"\nVaqt: "+tripTime(order)+"\nHolat: "+orderStatusLabel(order.status)+"\nSafar holati ulashilgan paytdagi ma’lumot.";
   try{
     if(navigator.share)await navigator.share({title:"Ingichka Taksi",text});
     else if(navigator.clipboard){await navigator.clipboard.writeText(text);toast("Safar matni nusxalandi");}

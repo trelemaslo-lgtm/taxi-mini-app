@@ -97,7 +97,7 @@ window.orderFromTopic = ()=>{
 };
 
 // =================== TOPIC IN THE AD FORM ===================
-let adTopic = "", adEditing = null, adPicking = false;
+let adTopic = "", adEditing = null, adPicking = false, adMail = false;
 const adRole = ()=> adEditing?.role || getProfile()?.role;
 
 // Runs whenever the form opens; a half-written new ad stays, an unfinished edit does not.
@@ -113,6 +113,7 @@ function clearAdForm(){
   qs("ad-type").value = "now";
   qs("seatLayoutEnabled").checked = false;
   adTopic = "";
+  adMail = false;
   adEditing = null;
   prepareAdSeatPicker();
 }
@@ -171,7 +172,8 @@ function editAd(ad){
   if(findTopic(adTopic)?.kind !== "route"){ qs("ad-from").value = ad.from; qs("ad-to").value = ad.to; }
   if(findTopic(adTopic)?.kind !== "price") qs("ad-price").value = moneyPretty(ad.price);
   qs("ad-type").value = AD_TYPES[ad.type] ? ad.type : "now";
-  qs("ad-seats").value = ad.seats;
+  adMail = !!ad.mail;
+  qs("ad-seats").value = ad.seats || !ad.mail ? ad.seats : "";
   qs("ad-comment").value = ad.comment || "";
   qs("ad-phone").value = ad.contact_phone || ad.phone;
   qs("seatLayoutEnabled").checked = !!ad.seat_layout;
@@ -180,14 +182,25 @@ function editAd(ad){
 }
 async function removeAd(ad){
   if(!confirm(`“${ad.from} → ${ad.to}” e’loni o‘chirilsinmi? Uni qaytarib bo‘lmaydi.`)) return;
+  // It leaves the screen at once; the server is told meanwhile.
+  goneAds.add(ad.id);
+  closeSheet("detailSheet");
+  document.querySelectorAll(`.card[data-key="${CSS.escape(ad.id)}"]`).forEach(c => c.remove());
+  if(!qs("myAdsList").children.length) renderMyAds();
+  if(currentAds){
+    currentAds = liveAds(currentAds);
+    loadAds(false);
+    if(adMap && document.body.dataset.screen === "screen-map") drawMap();
+  }
   try{
     const r = await apiFetch(API + "/api/ads/" + encodeURIComponent(ad.id), { method:"DELETE", headers:{ "Content-Type":"application/json" }, body:JSON.stringify({ phone:ad.phone }) });
     if(!r.ok) throw new Error();
-    closeSheet("detailSheet");
     toast("E’lon o‘chirildi");
-    triggerHaptic("success");
-    await Promise.all([loadAds(), renderMyAds()]);
-  }catch(e){ toast("E’lon o‘chirilmadi. Qayta urinib ko‘ring.", true); }
+  }catch(e){
+    goneAds.delete(ad.id);
+    toast("E’lon o‘chirilmadi. Qayta urinib ko‘ring.", true);
+  }
+  await Promise.all([loadAds(), renderMyAds()]);
 }
 function ownAdButtons(ad){
   const row = document.createElement("div");

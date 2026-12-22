@@ -3,6 +3,7 @@
 // =================== DATES AND STEPS ===================
 const MONTH_NAMES = ["yanvar","fevral","mart","aprel","may","iyun","iyul","avgust","sentabr","oktabr","noyabr","dekabr"];
 // "2026-12-22T09:18" -> "Bugun, 09:18"
+const tripTime = o => o.ride_time ? friendlyTime(o.ride_time) : "Istalgan vaqtda";
 function friendlyTime(value){
   const date = new Date(String(value || "").replace(" ", "T"));
   if(isNaN(date)) return String(value || "");
@@ -87,7 +88,7 @@ function paintDriverOrders(orders, p){
   if(p.role !== "driver") return;
   const open = orders.filter(o => o.status === "pending" && o.client_phone !== p.phone);
   const rows = kind => open.filter(o => (o.service_kind === "delivery") === kind).map(o => [`${o.from} → ${o.to}`,
-    [friendlyTime(o.ride_time), kind ? "" : o.people_count + " kishi", o.desired_price ? moneyPretty(o.desired_price) + " so‘m" : ""]]);
+    [tripTime(o), kind ? "" : o.people_count + " kishi", o.desired_price ? moneyPretty(o.desired_price) + " so‘m" : ""]]);
   homeSection(qs("homeOrders"), "Yangi buyurtmalar", rows(false), "Hozircha yangi buyurtma yo‘q.", activity("ordersList"));
   homeSection(qs("homeParcels"), "Posilkalar", rows(true), "Hozircha posilka yo‘q.", ()=> openParcels());
 }
@@ -106,7 +107,7 @@ async function loadDriverTrips(){
 function openCardMenu(ad){
   const driver = ad.role === "driver";
   const items = [
-    driver && ["calendar", "Bron qilish", ()=> prefillBooking(ad)],
+    driver && (ad.seats > 0 || !ad.mail) && ["calendar", "Bron qilish", ()=> prefillBooking(ad)],
     driver && ["bookmark", "Haydovchini saqlash", ()=> toggleFavorite(ad.phone)],
     driver && ["like", "Yoqdi", ()=> likeDriver(ad.id)],
     ["nav", "Yo‘nalishni xaritada ko‘rish", ()=> openMapDirections(ad.from || "", ad.to || "")],

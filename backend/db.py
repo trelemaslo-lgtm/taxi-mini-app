@@ -332,7 +332,7 @@ def init_db() -> None:
     """)
 
     # Additive migration: NULL layout preserves count-only legacy ads.
-    for table, column in (("ads", "seat_layout"), ("ads", "topic_id"), ("ads", "contact_phone"), ("bookings", "seat_ids"), ("ride_orders", "desired_price"), ("reviews", "order_id")):
+    for table, column in (("ads", "seat_layout"), ("ads", "topic_id"), ("ads", "contact_phone"), ("ads", "mail"), ("likes", "liker"), ("bookings", "seat_ids"), ("ride_orders", "desired_price"), ("reviews", "order_id")):
         columns = {c[0] for c in cur.execute(f"SELECT * FROM {table} LIMIT 0").description}
         if column not in columns:
             cur.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
@@ -374,7 +374,7 @@ def insert_ad(ad: Dict[str, Any]) -> None:
     ))
     if ad.get("seat_layout") is not None:
         cur.execute("UPDATE ads SET seat_layout=? WHERE id=?", (json.dumps(ad["seat_layout"]), ad["id"]))
-    cur.execute("UPDATE ads SET topic_id=?, contact_phone=? WHERE id=?", (ad.get("topic_id"), ad.get("contact_phone"), ad["id"]))
+    cur.execute("UPDATE ads SET topic_id=?, contact_phone=?, mail=? WHERE id=?", (ad.get("topic_id"), ad.get("contact_phone"), "1" if ad.get("mail") else None, ad["id"]))
     conn.commit()
     conn.close()
     ensure_user_stats(ad["phone"])
@@ -384,7 +384,7 @@ def ad_dict(r) -> Dict[str, Any]:
     ad = {k: r[k] for k in ("id", "role", "name", "phone", "carBrand", "carNumber", "photo", "type", "price", "seats",
                             "comment", "lat", "lng", "created_at")}
     return {**ad, "from": r["from_place"], "to": r["to_place"], "topic_id": r["topic_id"] or "",
-            "contact_phone": r["contact_phone"] or r["phone"],
+            "contact_phone": r["contact_phone"] or r["phone"], "mail": r["mail"] == "1",
             "seat_layout": json.loads(r["seat_layout"]) if r["seat_layout"] is not None else None}
 
 
@@ -445,22 +445,22 @@ def update_ad(ad_id: str, phone: str, ad: Dict[str, Any], before: Dict[str, Any]
         old = ad_dict(row)
         if (before.get("seats"), before.get("seat_layout")) != (old["seats"], old["seat_layout"]):
             return "seats_changed"
-        conn.execute("""UPDATE ads SET from_place=?,to_place=?,type=?,price=?,seats=?,seat_layout=?,comment=?,topic_id=?,contact_phone=?
+        conn.execute("""UPDATE ads SET from_place=?,to_place=?,type=?,price=?,seats=?,seat_layout=?,comment=?,topic_id=?,contact_phone=?,mail=?
             WHERE id=?""", (ad["from"], ad["to"], ad["type"], ad["price"], ad["seats"],
                             json.dumps(ad["seat_layout"]) if ad["seat_layout"] is not None else None,
-                            ad["comment"], ad["topic_id"], ad["contact_phone"], ad_id))
+                            ad["comment"], ad["topic_id"], ad["contact_phone"], "1" if ad["mail"] else None, ad_id))
         if any(ad[k] != old[k] for k in ("from", "to", "type", "price")):
             tell_booked(conn, row, "Haydovchi e’lonni o‘zgartirdi")
     return ""
 
 
 def delete_ad(ad_id: str, phone: str) -> bool:
+    """False only for somebody else's ad; one that is already gone needs nothing more."""
     with get_conn() as conn:
-        row = conn.execute("SELECT * FROM ads WHERE id=? AND phone=?", (ad_id, phone)).fetchone()
-        if not row:
-            return False
-        conn.execute("DELETE FROM ads WHERE id=?", (ad_id,))
-        if row["created_at"] > now_ts() - AD_TTL_SECONDS:
+        row = conn.execute("SELECT * FROM ads WHERE id=?", (ad_id,)).fetchone()
+        if not row or row["phone"] != phone:
+            return not row
+        if conn.execute("DELETE FROM ads WHERE id=?", (ad_id,)).rowcount and row["created_at"] > now_ts() - AD_TTL_SECONDS:
             tell_booked(conn, row, "Haydovchi e’lonni o‘chirdi")
     return True
 
@@ -477,21 +477,22 @@ def ensure_user_stats(phone: str) -> None:
     conn.close()
 
 
-def add_like(ad_id: str, phone: str) -> bool:
-    """
-    Like adds:
-    - 1 point to ad owner (phone)
-    """
+def add_like(ad_id: str, phone: str, liker: str = "") -> bool:
+    """One point for the ad's owner (phone), once per person who likes the ad."""
     ensure_user_stats(phone)
 
     conn = get_conn()
     cur = conn.cursor()
 
-    # insert like (no duplicate limit now, later add anti-spam)
+    if liker:
+        cur.execute("BEGIN IMMEDIATE")
+        if cur.execute("SELECT 1 FROM likes WHERE ad_id=? AND liker=?", (ad_id, liker)).fetchone():
+            conn.close()
+            return False
     cur.execute("""
-      INSERT INTO likes (ad_id, phone, created_at)
-      VALUES (?,?,?)
-    """, (ad_id, phone, now_ts()))
+      INSERT INTO likes (ad_id, phone, created_at, liker)
+      VALUES (?,?,?,?)
+    """, (ad_id, phone, now_ts(), liker or None))
 
     # update stats
     cur.execute("""
@@ -850,6 +851,11 @@ def get_order(order_id: str) -> Optional[Dict[str, Any]]:
     return _row_to_order(row)
 
 
+def local_time(ts: int) -> str:
+    """The way ride_time is written: Uzbekistan's clock, without a zone."""
+    return time.strftime("%Y-%m-%dT%H:%M", time.gmtime(ts + 5 * 3600))
+
+
 def list_orders(phone: str = "", role: str = "") -> List[Dict[str, Any]]:
     conn = get_conn()
     cur = conn.cursor()
@@ -861,8 +867,10 @@ def list_orders(phone: str = "", role: str = "") -> List[Dict[str, Any]]:
     elif role == "driver" and phone:
         q += """ WHERE (driver_phone=? OR (status='pending' AND client_phone<>?
             AND NOT EXISTS (SELECT 1 FROM order_events e WHERE e.order_id=ride_orders.id
-              AND e.actor_phone=? AND e.event_type='rejected')))"""
-        params.extend([phone,phone,phone])
+              AND e.actor_phone=? AND e.event_type='rejected')
+            AND NOT (length(ride_time)=16 AND ride_time<?) AND NOT (ride_time='' AND created_at<?)))"""
+        # nobody needs a request whose time passed 3 hours ago, or one for any time after 3 days
+        params.extend([phone,phone,phone,local_time(now_ts()-3*3600),now_ts()-3*86400])
     elif phone:
         q += " WHERE client_phone=? OR driver_phone=?"
         params.extend([phone, phone])
@@ -896,6 +904,7 @@ def change_order(order_id, where, args, updates, values, event, actor, payload="
                 kind=conn.execute("SELECT kind FROM smart_rides WHERE order_id=?", (order_id,)).fetchone()
                 parcel=bool(kind) and kind["kind"]=="delivery"
                 section="Posilka" if parcel else "Safarlarim"
+                if parcel:titles.update(accepted="Posilka kelishildi",done="Posilka topshirildi",canceled="Posilka bekor qilindi")
                 if event=="offered":
                     text=f"{route}: {smart.money_text(after['offer_price'])}. {section} bo‘limida qabul qiling yoki rad eting."
                 elif event=="done":
@@ -1106,6 +1115,11 @@ def list_reports() -> List[Dict[str, Any]]:
     rows = cur.execute("SELECT * FROM reports ORDER BY created_at DESC").fetchall()
     conn.close()
     return [{"id":r["id"],"ad_id":r["ad_id"],"reporter_phone":r["reporter_phone"],"reason":r["reason"],"created_at":r["created_at"]} for r in rows]
+
+
+def clear_notifications(user_phone: str) -> None:
+    with get_conn() as conn:
+        conn.execute("DELETE FROM notifications WHERE user_phone=?", (user_phone,))
 
 
 def push_notification(user_phone: str, title: str, body: str) -> Dict[str, Any]:

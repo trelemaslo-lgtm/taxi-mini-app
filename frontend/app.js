@@ -667,18 +667,18 @@ function updateTelegramBackButton(){
 }
 
 window.tgToggleExpand = ()=>{
-  if(!isTelegramWebApp()) return toast("Telegram not detected", true);
+  if(!isTelegramWebApp()) return toast("Ilovani Telegram ichida oching", true);
   try{
     Telegram.WebApp.expand();
     TG_UI.expanded = true;
     toast("↕️ Expanded");
   }catch(e){
-    toast("Expand error", true);
+    toast("Bu qurilmada ishlamaydi", true);
   }
 };
 
 window.tgToggleFullscreen = ()=>{
-  if(!isTelegramWebApp()) return toast("Telegram not detected", true);
+  if(!isTelegramWebApp()) return toast("Ilovani Telegram ichida oching", true);
   try{
     if(TG_UI.fullscreen && Telegram.WebApp.exitFullscreen){
       Telegram.WebApp.exitFullscreen();
@@ -694,7 +694,7 @@ window.tgToggleFullscreen = ()=>{
       toast("Fullscreen not supported", true);
     }
   }catch(e){
-    toast("Fullscreen error", true);
+    toast("To‘liq ekran ochilmadi", true);
   }
 };
 
@@ -744,12 +744,12 @@ window.requestContact = ()=>{
       Telegram.WebApp.requestContact((ok)=>{
         // Contact shared (Telegram fills)
       });
-      toast("✅ Contact requested");
+      toast("Raqam so‘raldi");
     }else{
-      toast("Telegram not detected", true);
+      toast("Ilovani Telegram ichida oching", true);
     }
   }catch(e){
-    toast("Contact error", true);
+    toast("Raqam olinmadi", true);
   }
 };
 
@@ -1083,6 +1083,10 @@ window.resetFilter = ()=>{
 };
 
 // =================== ADS LOAD ===================
+// An ad its owner has just deleted stays away, whatever an answer that was already on its way says.
+const goneAds = new Set();
+const liveAds = ads => ads.filter(a => !goneAds.has(a.id));
+let feedAsked = 0;
 async function loadAds(useNetwork=true){
   const cards = qs("cards");
   if(!cards) return;
@@ -1095,12 +1099,15 @@ async function loadAds(useNetwork=true){
   try{
     if(useNetwork){
       try{
+        const ask = ++feedAsked;
         const [res] = await Promise.all([apiFetch(API + "/api/ads"), loadTopics()]);
         if(!res.ok) throw new Error("ads_unavailable");
         const data = await res.json();
         if(!Array.isArray(data)) throw new Error("invalid_feed");
-        currentAds = data;
-        updateRadar(data);
+        if(ask === feedAsked || !currentAds){ // an older answer must not replace a newer one
+          currentAds = liveAds(data);
+          updateRadar(currentAds);
+        }
       }catch(error){
         if(!currentAds || !TOPICS)throw error;
         toast("Saqlangan e’lonlar ko‘rsatilmoqda", true);
@@ -1118,7 +1125,7 @@ async function loadAds(useNetwork=true){
     const q = (qs("searchInput")?.value || "").trim().toLowerCase();
     if(q){
       list = list.filter(a=>{
-        const s = `${a.name||""} ${a.from||""} ${a.to||""} ${a.carBrand||""} ${a.carNumber||""}`.toLowerCase();
+        const s = `${a.name||""} ${a.from||""} ${a.to||""} ${a.carBrand||""} ${a.carNumber||""} ${a.mail ? "pochta posilka" : ""}`.toLowerCase();
         return s.includes(q);
       });
     }
@@ -1185,6 +1192,12 @@ function moneyPretty(v){
   return s.replace(/\B(?=(\d{3})+(?!\d))/g, " ");
 }
 
+// How many people fit (or travel), and whether there is room for mail (or mail to send).
+function adLoad(ad){
+  const driver = ad.role === "driver";
+  return (ad.seats > 0 || !ad.mail ? `<div class="badge">${ICON("seat")}${escapeHtml(String(ad.seats ?? 0))} ${driver ? "joy" : "kishi"}</div>` : "")
+    + (ad.mail ? `<div class="badge mail">${ICON("box")}${driver ? "Pochta oladi" : "Pochtasi bor"}</div>` : "");
+}
 function renderCard(ad, geo){
   const card = document.createElement("div");
   card.className = "card clickable";
@@ -1229,7 +1242,7 @@ function renderCard(ad, geo){
     <div class="card-info">
       ${isDriver || ad.ratings_count ? `<div class="badge">${ICON("star")}${ratingText(ad)}</div>` : ""}
       <div class="badge ${ad.type==="now" ? "ok" : ""}">${ICON(typeIcon)}${escapeHtml(typeLabel)}</div>
-      <div class="badge">${ICON("seat")}${escapeHtml(String(ad.seats ?? 0))} ${isDriver ? "joy" : "kishi"}</div>
+      ${adLoad(ad)}
       ${dist ? `<div class="badge">${ICON("pin")}${dist}</div>` : ""}
       ${ad.created_at ? `<span class="card-when">${escapeHtml(timeAgo(ad.created_at))}</span>` : ""}
     </div>
@@ -1275,11 +1288,11 @@ function openAdDetail(ad){
   card.querySelector(".action.msg")?.addEventListener("click", () => closeSheet("detailSheet"));
   body.replaceChildren(card);
   if(isMine(ad)) return openSheet("detailSheet");
-  const driver = ad.role === "driver";
+  const driver = ad.role === "driver", mailOnly = driver && ad.mail && !(ad.seats > 0);
   const action = document.createElement("button");
   action.className = "btn primary full lg";
-  action.innerHTML = driver ? ICON("calendar") + " Haydovchini bron qilish" : ICON("route") + " Shu yo‘nalishda e’lon berish";
-  action.onclick = () => driver ? prefillBooking(ad) : fillRoute(ad, "ad");
+  action.innerHTML = mailOnly ? ICON("box") + " Pochta haqida yozish" : driver ? ICON("calendar") + " Haydovchini bron qilish" : ICON("route") + " Shu yo‘nalishda e’lon berish";
+  action.onclick = () => mailOnly ? (closeSheet("detailSheet"), openChat(ad.phone, ad.name, ad.photo)) : driver ? prefillBooking(ad) : fillRoute(ad, "ad");
   const tags = tagSummary(ad.tags);
   if(tags.children.length) body.append(tags);
   const who = document.createElement("button");
@@ -1296,12 +1309,13 @@ async function likeDriver(adId){
   try{
     const r = await apiFetch(API + `/api/ads/${adId}/like`, { method:"POST" });
     if(!r.ok) throw new Error("like fail");
+    if(!(await r.json()).added) return toast("Bu e’longa layk bosgansiz");
     triggerHaptic("success");
     toast("Yoqdi — haydovchiga +1 ball");
     await loadAds();
     await renderProfileView();
   }catch(e){
-    toast("❌ Like error", true);
+    toast("Layk saqlanmadi", true);
   }
 }
 
@@ -1325,7 +1339,10 @@ function paintAdForm(){
   const type = qs("ad-type").value, seats = Number(qs("ad-seats").value), price = parsePrice(qs("ad-price").value);
   qs("tkFrom").textContent = qs("ad-from").value.trim() || "Qayerdan";
   qs("tkTo").textContent = qs("ad-to").value.trim() || "Qayerga";
-  qs("tkInfo").textContent = AD_TYPES[type] + (seats ? ` · ${seats} ${driver ? "joy" : "kishi"}` : "");
+  qs("tkInfo").textContent = [AD_TYPES[type], seats && `${seats} ${driver ? "joy" : "kishi"}`, adMail && "pochta"].filter(Boolean).join(" · ");
+  qs("adMail").setAttribute("aria-pressed", String(adMail));
+  qs("adMailText").textContent = driver ? "Pochta olaman" : "Pochtam bor";
+  qs("adMailHint").textContent = driver ? "Odam olmasangiz, joy sonini belgilamang" : "Faqat pochta bo‘lsa, odam sonini belgilamang";
   qs("tkPrice").textContent = price ? moneyPretty(price) + " so‘m" : "Narx";
   qs("adTypes").querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.type === type)));
   qs("adSeats").querySelectorAll("button").forEach(b => {
@@ -1343,7 +1360,8 @@ function initAdForm(){
   };
   const scale = [1, 1.125, 1.26, 1.5]; // each next choice sounds a step higher
   qs("adTypes").querySelectorAll("button").forEach((b,i) => b.onclick = () => choose("ad-type", b.dataset.type, scale[i]));
-  qs("adSeats").querySelectorAll("button").forEach((b,i) => b.onclick = () => choose("ad-seats", b.dataset.n, scale[i]));
+  qs("adSeats").querySelectorAll("button").forEach((b,i) => b.onclick = () => choose("ad-seats", qs("ad-seats").value === b.dataset.n ? "" : b.dataset.n, scale[i]));
+  qs("adMail").onclick = () => { adMail = !adMail; choose("ad-seats", qs("ad-seats").value, adMail ? 1.26 : .84); };
   qs("adPrices").querySelectorAll("button").forEach((b,i) => b.onclick = () => choose("ad-price", b.dataset.price, scale[i]));
   qs("createAdSheet").querySelectorAll("[data-step]").forEach(b => b.onclick = () => {
     const step = Number(b.dataset.step);
@@ -1379,7 +1397,7 @@ window.publishAd = async ()=>{
   playSfx("send");
   const profile = getProfile();
   if(!profile){
-    toast("❗ Profile yo‘q", true);
+    toast("Avval profilni to‘ldiring", true);
     return;
   }
 
@@ -1401,8 +1419,8 @@ window.publishAd = async ()=>{
   if(!price) return toast("Narxni butun son bilan yozing, masalan 25000", true);
   const seatsNum = Number(seats);
   const stillFull = editing && Number(editing.seats) === 0 && seatsNum === 0; // every seat is booked
-  if(!stillFull && (!Number.isInteger(seatsNum) || seatsNum < 1 || seatsNum > 4)){
-    return toast(driver ? "Bo‘sh joy sonini kiriting: 1 dan 4 gacha" : "Necha kishi ekanini kiriting: 1 dan 4 gacha", true);
+  if(!stillFull && !(adMail && seatsNum === 0) && (!Number.isInteger(seatsNum) || seatsNum < 1 || seatsNum > 4)){
+    return toast(driver ? "Bo‘sh joy sonini yoki “Pochta olaman”ni tanlang" : "Necha kishi ekanini yoki “Pochtam bor”ni tanlang", true);
   }
   const contact = driver ? qs("ad-phone").value.trim() : "";
   if(driver && contact !== profile.phone && contact.replace(/\D/g, "").length < 9){
@@ -1425,7 +1443,7 @@ window.publishAd = async ()=>{
     carNumber: profile.carNumber || "",
     photo: profile.photo || "",
     from, to, type,
-    price: String(price), seats: seatsNum,
+    price: String(price), seats: seatsNum, mail: adMail,
     topic_id: topic, contact_phone: contact,
     seat_layout: qs("seatLayoutEnabled").checked && driver ? selectedAdSeats() : null,
     comment,
@@ -1477,7 +1495,7 @@ async function renderMyAds(){
   try{
     const res = await apiFetch(API + "/api/ads");
     const data = await res.json();
-    const mine = (Array.isArray(data)?data:[]).filter(a => a.phone === p.phone);
+    const mine = liveAds(Array.isArray(data)?data:[]).filter(a => a.phone === p.phone);
 
     if(mine.length===0){
       el.innerHTML = emptyState("megaphone", "Sizda hali e’lon yo‘q", "E’lon berish", "openSheet('createAdSheet')");
@@ -1489,6 +1507,7 @@ async function renderMyAds(){
     mine.forEach(ad=>{
       const div = document.createElement("div");
       div.className = "card";
+      div.dataset.key = ad.id;
       div.innerHTML = `
         <div class="order-head">
           <div class="strong">${escapeHtml(ad.from||"")} → ${escapeHtml(ad.to||"")}</div>
@@ -1496,7 +1515,7 @@ async function renderMyAds(){
         </div>
         <div class="order-meta">
           <div class="badge">${ICON("cash")}${escapeHtml(moneyPretty(ad.price))} so‘m</div>
-          <div class="badge">${ICON("seat")}${escapeHtml(String(ad.seats||0))} ${ad.role==="client" ? "kishi" : "joy"}</div>
+          ${adLoad(ad)}
           <div class="badge">${ICON("eye")}${escapeHtml(String(ad.views||0))}</div>
         </div>
       `;
@@ -1656,7 +1675,7 @@ window.toggleFavorite = async (driverPhone)=>{
     if(!r.ok || !j.ok) throw new Error();
     toast(j.favorite ? "Saqlandi" : "Saqlanganlardan olib tashlandi");
     await loadFavorites();
-  }catch(e){ toast("Favorite error", true); }
+  }catch(e){ toast("Saqlanmadi. Qayta urinib ko‘ring.", true); }
 };
 
 window.loadFavorites = async ()=>{
@@ -1700,7 +1719,7 @@ window.loadFavorites = async ()=>{
 window.reportAd = async (adId)=>{
   const p = getProfile();
   if(!p) return;
-  const reason = prompt("Report sababi?");
+  const reason = prompt("Nima uchun shikoyat qilyapsiz?");
   if(!reason) return;
   try{
     const r = await apiFetch(API + "/api/reports", {
@@ -1709,8 +1728,8 @@ window.reportAd = async (adId)=>{
     });
     const j = await r.json();
     if(!r.ok || !j.ok) throw new Error();
-    toast("Report yuborildi");
-  }catch(e){ toast("Report error", true); }
+    toast("Shikoyat yuborildi");
+  }catch(e){ toast("Shikoyat yuborilmadi", true); }
 };
 
 window.loadNotifications = async ()=>{
@@ -1723,10 +1742,11 @@ window.loadNotifications = async ()=>{
     if(!r.ok) throw new Error("activity_unavailable");
     const j = await r.json();
     const list = j.notifications || [];
-    const mark=document.createElement("button");mark.className="btn full";mark.textContent="Barchasini o‘qilgan qilish";mark.onclick=async()=>{const r=await apiFetch(API+"/api/notifications/read",{method:"POST"});if(r.ok)loadNotifications();};
+    const mark=document.createElement("button");mark.className="btn full";mark.textContent="Hammasini tozalash";mark.onclick=async()=>{mark.disabled=true;const r=await apiFetch(API+"/api/notifications",{method:"DELETE"}).catch(()=>null);if(r?.ok)showActivity("notificationsList");else{mark.disabled=false;toast("Tozalanmadi",true);}};
     if(!list.length){ el.innerHTML = ""; return; }
     el.innerHTML = listTitle("bell", "Bildirishnomalar");
-    if(list.some(n=>!n.read))el.append(mark);
+    el.append(mark);
+    if(list.some(x=>!x.read))apiFetch(API+"/api/notifications/read",{method:"POST"}).catch(()=>{}); // seen now
     list.slice(0,10).forEach(n=>{
       const div = document.createElement("div");
       div.className = "card";
@@ -1745,7 +1765,7 @@ window.quickShareAd = async (adId, fromPlace, toPlace)=>{
       await navigator.share({ title:"Ingichka Taksi", text });
     }else{
       await navigator.clipboard.writeText(text);
-      toast("Link nusxalandi");
+      toast("E’lon matni nusxalandi");
     }
   }catch(e){}
 };
@@ -1817,7 +1837,7 @@ window.loadBookingsPro = async ()=>{
     const r = await apiFetch(API + `/api/bookings?client_phone=${encodeURIComponent(p.phone)}`);
     if(!r.ok) throw new Error("activity_unavailable");
     const j = await r.json();
-    const list = j.bookings || [];
+    const list = (j.bookings || []).filter(b => !(Date.now() - new Date(b.booking_time) > 864e5));
     if(!list.length){ el.innerHTML=""; return; }
     el.innerHTML = listTitle("calendar", "Bronlarim");
     list.slice(0,10).forEach(b=>{
@@ -1837,25 +1857,17 @@ window.loadDriverCalendar = async ()=>{
     const r = await apiFetch(API + `/api/drivers/${encodeURIComponent(p.phone)}/calendar`);
     if(!r.ok) throw new Error("activity_unavailable");
     const j = await r.json();
-    const list = j.calendar || [];
+    const list = (j.calendar || []).filter(b => !(Date.now() - new Date(b.booking_time) > 864e5));
     if(!list.length){ el.innerHTML = ""; return; }
     el.innerHTML = listTitle("calendar", "Band vaqtlarim");
     list.slice(0,20).forEach(c=>{
       const d = document.createElement("div"); d.className="card";
-      d.innerHTML = `<div class="strong">${escapeHtml(friendlyTime(c.booking_time))}</div><div class="muted small">${escapeHtml(String(c.seats))} joy · ${escapeHtml(c.status)}</div>`;
+      d.innerHTML = `<div class="strong">${escapeHtml(friendlyTime(c.booking_time))}</div><div class="muted small">${escapeHtml(String(c.seats))} joy · ${c.status === "pending" ? "Bron qilingan" : escapeHtml(orderStatusLabel(c.status))}</div>`;
       el.appendChild(d);
     });
   }catch(e){ activityError(el); }
 };
 
-window.loadBookingRemindersPreview = async ()=>{
-  try{
-    const r = await apiFetch(API + "/api/bookings/reminders?within_minutes=30");
-    const j = await r.json();
-    const n = (j.reminders||[]).length;
-    if(n>0) toast(`⏰ ${n} ta bron 30 min ichida. Bot ping worker shu endpointdan oladi.`);
-  }catch(e){}
-};
 
 
 
@@ -1869,10 +1881,10 @@ window.createSupportTicket = async ()=>{
     const r = await apiFetch(API + "/api/support/tickets", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({ user_phone:p.phone, subject, message }) });
     const j = await r.json();
     if(!r.ok || !j.ok) throw new Error();
-    toast("🎫 Ticket yuborildi");
+    toast("Murojaat yuborildi");
     closeSheet("supportSheet");
     await loadSupportTickets();
-  }catch(e){ toast("Ticket error", true); }
+  }catch(e){ toast("Murojaat yuborilmadi", true); }
 };
 
 window.loadSupportTickets = async ()=>{
@@ -1994,6 +2006,13 @@ window.createOrder = async ()=>{
   }
 };
 
+// Finished business leaves the lists: cancelled ones, delivered parcels after a week, own requests a day after their time.
+function oldOrder(o, me){
+  const now = Date.now()/1000, since = now - o.updated_at;
+  if(o.status === "canceled") return o.canceled_by === me || since > 86400;
+  if(o.status === "done") return o.service_kind === "delivery" && since > 7*86400;
+  return ["pending","offered"].includes(o.status) && now - (o.ride_time ? new Date(o.ride_time)/1000 : o.created_at + 2*86400) > 86400;
+}
 function orderCard(o, p, role){
   const card = document.createElement("div");
   card.className = "card";
@@ -2002,7 +2021,8 @@ function orderCard(o, p, role){
   const id = escapeJs(o.id), hid = escapeHtml(o.id);
 
   // the driver sees the same state from the other side
-  const label = !mineClient && { pending:"Yangi", offered:"Javob kutilmoqda" }[o.status] || orderStatusLabel(o.status);
+  const parcel = o.service_kind === "delivery";
+  const label = !mineClient && { pending:"Yangi", offered:"Javob kutilmoqda" }[o.status] || parcel && { done:"Topshirildi" }[o.status] || orderStatusLabel(o.status);
   let actions = "";
   if(o.parcel && !mineClient && o.status === "pending"){
     // One tap takes it at the sender's price; without a price, or for another one, the field is there.
@@ -2030,17 +2050,12 @@ function orderCard(o, p, role){
   }
   if(mineDriver && ["accepted","on_the_way"].includes(o.status)){
     actions += `
-      <div class="row2">
-        ${o.status==="accepted" ? `<button class="btn primary full" onclick="openSmartRide('${id}',true)">${ICON("car")} Yo‘ldaman</button>` : `<button class="btn primary full" onclick="setOrderStatus('${id}','done')">${ICON("check")} Yakunlash</button>`}
-      </div>`;
+        ${o.status==="accepted" ? (parcel ? `<button class="btn primary full" onclick="setOrderStatus('${id}','on_the_way')">${ICON("box")} Posilkani oldim</button>` : `<button class="btn primary full" onclick="openSmartRide('${id}',true)">${ICON("car")} Yo‘ldaman</button>`)
+          : `<button class="btn primary full" onclick="setOrderStatus('${id}','done')">${ICON("check")} ${parcel ? "Topshirdim" : "Yakunlash"}</button>`}`;
   }
 
   if(["pending","offered","accepted","on_the_way"].includes(o.status) && (mineClient || mineDriver)){
-    actions += `
-      <div class="row2">
-        <input id="cancel-${hid}" placeholder="Bekor qilish sababi" />
-        <button class="btn danger" onclick="cancelOrder('${id}')">Bekor qilish</button>
-      </div>`;
+    actions += `<button class="btn danger full" onclick="cancelOrder('${id}')">${o.status === "pending" ? ICON("trash") + " O‘chirish" : "Bekor qilish"}</button>`;
   }
 
   card.innerHTML = `
@@ -2050,7 +2065,7 @@ function orderCard(o, p, role){
     </div>
     ${mineClient || mineDriver ? orderSteps(o.status) : ""}
     <div class="order-meta">
-      <div class="badge">${ICON("clock")}${escapeHtml(friendlyTime(o.ride_time))}</div>
+      <div class="badge">${ICON("clock")}${escapeHtml(tripTime(o))}</div>
       ${o.service_kind === "delivery" ? "" : `<div class="badge">${ICON("users")}${escapeHtml(String(o.people_count))} kishi</div>`}
       ${o.service_kind && o.service_kind!=="ride"?`<div class="badge">${o.service_kind==="family"?"Yaqinim uchun":"Posilka"}</div>`:""}
       ${o.desired_price ? `<div class="badge">${ICON("cash")} Taklif: ${escapeHtml(moneyPretty(o.desired_price))} so‘m</div>` : ""}
@@ -2060,10 +2075,12 @@ function orderCard(o, p, role){
       ${o.service_kind === "delivery" ? "Yuboruvchi" : "Yo‘lovchi"}: ${escapeHtml(o.client_name || o.client_phone || "—")}${o.driver_phone ? ` · Haydovchi: ${escapeHtml(o.driver_phone)}` : ""}
     </div>
     ${o.parcel ? parcelInfo(o.parcel) : ""}
+    ${o.recipient ? `<div class="parcel-to"><span><small>${escapeHtml(["Qabul qiluvchi", ...o.recipient.split(", ").slice(0, -1)].join(" · "))}</small>${escapeHtml(o.recipient.split(", ").pop())}</span><button class="btn">${ICON("phone")} Qo‘ng‘iroq</button></div>` : ""}
     ${o.note ? `<div class="card-note">${escapeHtml(o.note)}</div>` : ""}
     ${o.cancel_reason ? `<div class="card-note">Sabab: ${escapeHtml(o.cancel_reason)}</div>` : ""}
     ${actions ? `<div class="order-actions">${actions}</div>` : ""}
   `;
+  if(o.recipient) card.querySelector(".parcel-to .btn").onclick = () => callPhone(o.recipient.split(", ").pop());
   const other = mineClient ? o.driver_phone : o.client_phone;
   if((mineClient || mineDriver) && other){
     const row = document.createElement("div"), who = document.createElement("button"), write = document.createElement("button");
@@ -2078,14 +2095,14 @@ function orderCard(o, p, role){
     card.append(row);
   }
   if((mineClient || mineDriver) && o.status === "done") card.append(rideStars(o, mineClient));
-  if((mineClient || mineDriver) && ["accepted","on_the_way"].includes(o.status)){
+  if(!parcel && (mineClient || mineDriver) && ["accepted","on_the_way"].includes(o.status)){
     const hub=document.createElement("button");
     hub.className="btn full smart-hub";
     hub.innerHTML=ICON("shield")+" Safar markazi";
     hub.onclick=()=>openSmartRide(o.id,mineDriver);
     card.append(hub);
   }
-  if((mineClient || mineDriver) && ["accepted","on_the_way","done"].includes(o.status)){
+  if(!parcel && (mineClient || mineDriver) && ["accepted","on_the_way","done"].includes(o.status)){
     const share = document.createElement("button");
     share.className = "btn full repeat-trip";
     share.innerHTML = ICON("share") + " Safarni ulashish";
@@ -2119,7 +2136,7 @@ window.loadOrders = async ()=>{
     const data = await res.json();
     if(!res.ok || !Array.isArray(data)) throw new Error("orders_unavailable");
     if(getProfile()?.phone!==p.phone || getProfile()?.role!==p.role)return;
-    const orders = data.filter(o => o.service_kind !== "delivery"); // parcels have their own screen
+    const orders = data.filter(o => o.service_kind !== "delivery" && !oldOrder(o, p.phone)); // parcels have their own screen
     updateTripIsland(data,p);
 
     if(!orders.length){
@@ -2159,7 +2176,7 @@ function rideStars(order, byClient){
   box.className = "ride-stars";
   const title = document.createElement("div");
   title.className = "muted small";
-  const who = byClient ? "Haydovchi" : "Yo‘lovchi";
+  const who = byClient ? "Haydovchi" : order.service_kind === "delivery" ? "Yuboruvchi" : "Yo‘lovchi";
   const row = document.createElement("div");
   row.className = "star-row";
   const tagRow = document.createElement("div");
@@ -2252,32 +2269,32 @@ window.setOrderStatus = async (orderId, status, pin)=>{
     });
     const j = await r.json();
     if(!r.ok || !j.ok){toast(j.error==="invalid_pin"?"PIN noto‘g‘ri":j.error==="pin_locked"?"PIN bloklandi. Yo‘lovchidan yangi PIN yaratishni so‘rang":"Holat yangilanmadi",true);return false;}
-    toast("Safar holati yangilandi");
+    toast("Holat yangilandi");
     await loadOrders();
     return true;
   }catch(e){
-    toast("Status xatolik", true);
+    toast("Holat yangilanmadi. Internetni tekshiring.", true);
   }
 };
 
 window.cancelOrder = async (orderId)=>{
   const p = getProfile();
   if(!p) return;
-  const reason = qs(`cancel-${orderId}`)?.value.trim();
-  if(!reason) return toast("Cancel sababi kiriting", true);
+  if(!confirm("Rostdan bekor qilinsinmi? Uni qaytarib bo‘lmaydi.")) return;
 
   try{
     const r = await apiFetch(API + `/api/orders/${orderId}/cancel`, {
       method:"POST",
       headers:{"Content-Type":"application/json"},
-      body: JSON.stringify({ actor_phone: p.phone, reason })
+      body: JSON.stringify({ actor_phone: p.phone })
     });
     const j = await r.json();
     if(!r.ok || !j.ok) throw new Error("cancel_fail");
-    toast("Order cancel qilindi");
+    toast("Bekor qilindi");
     await loadOrders();
   }catch(e){
-    toast("Cancel xatolik", true);
+    toast("Bekor qilinmadi. Qayta urinib ko‘ring.", true);
+    loadOrders();
   }
 };
 

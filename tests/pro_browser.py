@@ -349,18 +349,15 @@ with tempfile.TemporaryDirectory() as folder:
         passenger.evaluate("openParcels()")
         passenger.click("#screen-parcels .btn.primary")
         passenger.click("#parSizes button:nth-child(2)")
-        for field,value in (("from","Ingichka"),("to","Samarqand"),("item","Kitoblar"),("name","Vali"),("phone","+998 90 111 22 33"),("price","20 000")): passenger.fill("#par-"+field,value)
+        for field,value in (("from","Ingichka"),("to","Samarqand"),("item","Kitoblar"),("phone","+998 90 111 22 33"),("price","20 000")): passenger.fill("#par-"+field,value)
+        assert passenger.locator("#par-note").is_hidden()   # the rest is optional and folded away
+        shot(passenger,"parcel_short")
+        passenger.click("#parMore summary")
+        passenger.fill("#par-name","Vali")
         passenger.click("#parcelSheet .time-options button")
         import base64
         passenger.set_input_files("#par-photo",{"name":"a.png","mimeType":"image/png","buffer":base64.b64decode(passenger.evaluate("(()=>{const c=document.createElement('canvas');c.width=c.height=600;const x=c.getContext('2d');x.fillStyle='#b5763a';x.fillRect(0,0,600,600);x.fillStyle='#e8c08a';x.fillRect(250,0,100,600);return c.toDataURL().split(',')[1]})()"))})
         shot(passenger,"parcel_form")
-        # The box must show its tick, and tapping the words works too.
-        look="()=>{const s=getComputedStyle(qs('par-consent'));return [s.width,s.backgroundImage.includes('svg')]}"
-        passenger.click("#sendParcel")
-        assert passenger.locator("#parcelSheet.open").count()==1 and passenger.evaluate(look)==["28px",False]
-        passenger.locator("#parcelSheet .seat-enable").click(position={"x":150,"y":20})
-        assert passenger.is_checked("#par-consent") and passenger.evaluate(look)==["28px",True]
-        shot(passenger,"parcel_consent")
         passenger.click("#sendParcel")
         passenger.locator("#parcelList .card",has_text="Kitoblar").wait_for()
         driver.evaluate("openParcels()")
@@ -378,21 +375,30 @@ with tempfile.TemporaryDirectory() as folder:
         assert "20 000" in passenger.inner_text("#parcelList .card")
         driver.evaluate("const q=getProfile();q.role='driver';localStorage.profile=JSON.stringify(q)")
         passenger.click("#parcelList button[onclick*='decideOffer'][onclick*='true']")
-        passenger.locator("#parcelList .smart-hub").wait_for()
+        # Two taps and no code: taken, handed over. The recipient is on the card.
         driver.evaluate("loadParcels()")
-        driver.click("#parcelList .smart-hub")
-        driver.locator("#smartDetails",has_text="Vali, +998 90 111 22 33").wait_for()
-        driver.keyboard.press("Escape")
+        driver.locator("#parcelList .parcel-to",has_text="Vali+998 90 111 22 33").wait_for()
+        shot(driver,"parcel_taken")
+        driver.locator("#parcelList button",has_text="Posilkani oldim").click()
+        driver.locator("#parcelList button",has_text="Topshirdim").click()
+        driver.locator("#parcelList .badge",has_text="Topshirildi").wait_for()
+        # A request the sender takes back disappears at once.
+        passenger.evaluate("postJson('/api/parcels',{from:'A',to:'B',size:'small',item:'Kalit',recipient_phone:'+998901112233',consent:true}).then(loadParcels)")
+        key=passenger.locator("#parcelList .card",has_text="Kalit");key.wait_for()
+        assert "Istalgan vaqtda" in key.inner_text()
+        passenger.once("dialog",lambda d:d.accept())
+        key.locator("button",has_text="chirish").click()
+        key.wait_for(state="detached")
         passenger.click("#navHome")
         passenger.locator("#topicList .topic").first.wait_for()
         assert passenger.locator("#ordersList .card",has_text="Kitoblar").count()==0
         driver.click("#navProfile")
         driver.wait_for_timeout(450)
-        assert "25 000" in driver.inner_text("#driverMetrics")
+        assert "45 000" in driver.inner_text("#driverMetrics")
         assert driver.inner_text("#pv-rating")=="4.0" and driver.inner_text("#pv-tags")=="Toza mashina · 1"
         driver.fill("#driverExpense","10000")
         driver.locator("#driverExpense").press("Tab")
-        assert "15 000" in driver.inner_text("#driverNet")
+        assert "35 000" in driver.inner_text("#driverNet")
         passenger.evaluate("openSheet('matchSheet')")
         passenger.fill("#matchFrom","Ingichka")
         passenger.fill("#matchTo","Samarqand")
@@ -472,9 +478,35 @@ with tempfile.TemporaryDirectory() as folder:
         fresh.once("dialog",lambda d:d.dismiss())
         fresh.click("#myAdsList .action.remove")
         assert len(db.list_ads())==2
+        # A deleted ad is off the screen before the server answers, and a slow older answer does not bring it back.
+        fresh.evaluate("realFetch=apiFetch;apiFetch=(u,o)=>o?.method==='DELETE'?new Promise(done=>release=()=>done(realFetch(u,o))):realFetch(u,o);0")
         fresh.once("dialog",lambda d:d.accept())
         fresh.click("#myAdsList .action.remove")
+        assert len(db.list_ads())==2 and fresh.locator("#myAdsList [data-key]").count()==0 and fresh.locator("#cards [data-key]").count()==0
+        fresh.evaluate("Promise.all([loadAds(),renderMyAds()])")
+        assert len(db.list_ads())==2 and fresh.locator("#myAdsList [data-key]").count()==0 and fresh.locator("#cards [data-key]").count()==0
+        fresh.evaluate("release()")
+        fresh.locator(".toast",has_text="chirildi").wait_for()
         fresh.locator("#myAdsList .empty").wait_for()
+        assert len(db.list_ads())==1
+        fresh.evaluate("apiFetch=realFetch;0")
+        # Mail alone is enough for an ad; people are optional then.
+        fresh.keyboard.press("Escape")
+        fresh.click("#navCreate")
+        if not fresh.locator("#adDetails").is_visible(): fresh.click("#adTopics [data-id='first-1']")
+        fresh.fill("#ad-price","15 000")
+        fresh.click("#adMail")
+        assert fresh.text_content("#adMailText")=="Pochtam bor" and "pochta" in fresh.text_content("#tkInfo")
+        fresh.click("#adSeats [data-n='1']");fresh.click("#adSeats [data-n='1']")   # chosen, then taken back
+        fresh.locator("#adMail").scroll_into_view_if_needed();shot(fresh,"ad_mail")
+        fresh.click("#sendAd")
+        fresh.locator("#cards .badge.mail",has_text="Pochtasi bor").wait_for()
+        assert "kishi" not in fresh.inner_text("#cards .card")
+        shot(fresh,"ad_mail_card")
+        mail=next(a for a in db.list_ads() if a["mail"]);assert mail["seats"]==0
+        fresh.once("dialog",lambda d:d.accept())
+        fresh.click("#cards .action.remove")
+        fresh.locator(".toast",has_text="chirildi").first.wait_for()
         assert len(db.list_ads())==1
         fresh.keyboard.press("Escape")
         # Switching to driver needs no approval and asks for the car details.
