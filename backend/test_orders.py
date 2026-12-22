@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -438,7 +439,7 @@ class OrderTests(unittest.TestCase):
         self.assertTrue(smart.driver_verified("456"))
         for url in ("analytics","monetization","ops-analytics","reports","accounts","safety"):
             self.assertEqual(self.client.get("/api/admin/"+url,headers=auth_headers(10)).status_code,200,url)
-        for url in ("ads","topics","orders/stats","driver-of-week","daily-deal","drivers/top","drivers/456/profile","drivers/456/reviews","news","banner",
+        for url in ("ads","topics","orders/stats","driver-of-week","daily-deal","drivers/top","drivers/456/profile","drivers/456/reviews","news","banner","donate",
                     "favorites?user_phone=123","notifications?user_phone=123","support/tickets?user_phone=123",
                     "subscriptions/routes?user_phone=123","moderation/score?actor_phone=123","bookings/reminders",
                     "smart/match?from=A&to=B&seats=1&max_price=100"):
@@ -557,6 +558,42 @@ class OrderTests(unittest.TestCase):
             self.assertNotIn("deleteWebhook",[c[0] for c in calls])   # another program's webhook stays
             self.client.post("/api/admin/bot",json={"enabled":True},headers=auth_headers(10))
         self.assertTrue(dict(calls)["setWebhook"]["url"].endswith("/api/bot/webhook"))
+
+    def test_donations_count_only_after_an_admin_confirms(self):
+        def admin(data=None,url="donate",uid=10):
+            return self.client.open("/api/admin/"+url,method="GET" if data is None else "POST",json=data,headers=auth_headers(uid))
+        def give(uid=1,**data):return self.client.post("/api/donate",json={"amount":20000,**data},headers=auth_headers(uid))
+        def see(uid=1):return self.client.get("/api/donate",headers=auth_headers(uid)).json
+        self.assertEqual((give().status_code,see()["card"]),(400,None))   # no card yet
+        card={"card":"8600 0000 0000 0000","holder":"ALI VALIYEV","goal":100000}
+        self.assertEqual(admin(card,uid=1).status_code,403)
+        for bad in ({"card":"8600"},{"holder":""},{"goal":-1},{"goal":"x"}):
+            with self.subTest(bad=bad):self.assertEqual(admin({**card,**bad}).status_code,400)
+        self.assertEqual(admin(card).status_code,200)
+        self.assertEqual(see()["card"],{"card":"8600000000000000","holder":"ALI VALIYEV","goal":100000})
+        for bad in (999,"20000",None,True,1.5,10**9+1):
+            with self.subTest(amount=bad):self.assertEqual(give(amount=bad).status_code,400)
+        with patch.object(smart,"deliver") as deliver:self.assertEqual(give(message="Omad",phone="456").status_code,200)
+        self.assertEqual(deliver.call_args.args[0],["10"])
+        self.assertEqual([give(amount=5000).status_code,give(hidden=True).status_code,give().status_code],[200,200,409])
+        claims=admin().json["claims"]
+        self.assertEqual({(c["phone"],c["amount"],c["message"]) for c in claims},{("123",20000,"Omad"),("123",5000,""),("123",20000,"")})
+        self.assertEqual((see()["month"],see()["top"],db.monetization_overview()["donations_total"]),(0,[],0))
+        first=next(c["id"] for c in claims if c["message"]);small=next(c["id"] for c in claims if c["amount"]==5000)
+        hidden=next(c["id"] for c in claims if c["id"] not in (first,small))
+        self.assertEqual(admin({"confirmed":True},"donate/"+first,uid=1).status_code,403)
+        self.assertEqual([admin({"confirmed":ok},"donate/"+i).status_code for i,ok in ((first,True),(first,True),(first,False),(small,False),(hidden,True),("no",True),(hidden,"x"))],
+                         [200,409,409,200,200,409,400])
+        seen=see(2)
+        self.assertEqual((seen["month"],[(d["total"],d["me"]) for d in seen["top"]],seen["mine"],db.monetization_overview()["donations_total"]),(40000,[(20000,False)],[],40000.0))
+        self.assertNotIn("phone",json.dumps(seen["top"]))   # other people's numbers stay private
+        self.assertEqual(sorted(m["status"] for m in see()["mine"]),["confirmed","confirmed","rejected"])
+        self.assertEqual([admin({"card":""}).status_code,see()["card"],give().status_code],[200,None,400])
+        import donate
+        from datetime import timedelta,timezone
+        for now in (1700000000,1798740000,1798743600):
+            start=datetime.fromtimestamp(donate.month_start(now),timezone(timedelta(hours=5)))
+            self.assertEqual((start.day,start.hour,start.minute,start.second,start.month),(1,0,0,0,datetime.fromtimestamp(now,start.tzinfo).month))
 
     def test_news_pictures_likes_and_banner(self):
         photo="data:image/png;base64,iVBORw0KGgo="
