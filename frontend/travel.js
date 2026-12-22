@@ -26,21 +26,26 @@ let parcelSize = "small", parcelsAsked = 0;
 window.openParcels = ()=>{
   if(!getProfile()) return;
   setActiveNav("");
-  qs("parcelsHint").textContent = workingAsDriver() ? "Yo‘lingizdagi posilkaga narx taklif qiling. Qabul qiluvchi ma’lumoti kelishgach ko‘rinadi." : "Rasm va hajmini kiriting, haydovchilar narx taklif qiladi.";
+  qs("parcelsHint").textContent = "Yo‘lingizdagi posilkani qabul qiling yoki o‘zingiznikini yuboring. Qabul qiluvchi ma’lumoti kelishgach ko‘rinadi.";
   qs("parcelList").innerHTML = `<div class="skeleton"></div>`;
   showScreen("screen-parcels");
   return loadParcels();
 };
 window.loadParcels = async ()=>{
-  const ask = ++parcelsAsked, p = getProfile(), list = qs("parcelList"), role = workingAsDriver() ? "driver" : "client";
+  const ask = ++parcelsAsked, p = getProfile(), list = qs("parcelList");
   if(!p) return;
   try{
-    const r = await apiFetch(API + "/api/parcels?role=" + role);
+    const r = await apiFetch(API + "/api/parcels");
     if(!r.ok) throw Error();
     const { parcels } = await r.json();
     if(ask !== parcelsAsked) return;
     if(!parcels.length) return list.innerHTML = emptyState("box", "Hozircha posilka yo‘q", "Posilka yuborish", "openSheet('parcelSheet')");
-    list.replaceChildren(...parcels.map(o => orderCard(o, p, role)));
+    list.replaceChildren();
+    for(const [title, some] of [["Olib ketish mumkin", parcels.filter(o => o.client_phone !== p.phone && o.driver_phone !== p.phone)],
+      ["Men olgan posilkalar", parcels.filter(o => o.driver_phone === p.phone)], ["Men yuborgan posilkalar", parcels.filter(o => o.client_phone === p.phone)]]){
+      if(some.length) list.insertAdjacentHTML("beforeend", listTitle("box", title));
+      list.append(...some.map(o => orderCard(o, p, o.client_phone === p.phone ? "client" : "driver")));
+    }
   }catch(e){ if(ask === parcelsAsked) list.innerHTML = emptyState("alert", "Posilkalar yuklanmadi"); }
 };
 function parcelInfo(parcel){

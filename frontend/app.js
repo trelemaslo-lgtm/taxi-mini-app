@@ -278,7 +278,7 @@ function initials(name){
 const activityLoaders = {
   ordersList: () => loadOrders(), bookingsList: () => loadBookingsPro(),
   driverCalendarList: () => loadDriverCalendar(), topDrivers: () => loadTopDrivers(),
-  newsList: () => loadNews(), favoritesList: () => loadFavorites(),
+  favoritesList: () => loadFavorites(),
   notificationsList: () => loadNotifications(), ticketsList: () => loadSupportTickets()
 };
 
@@ -286,7 +286,7 @@ const ACTIVITY_EMPTY = {
   bookingsList: ["calendar", "Hali bron qilmagansiz", "Bron qilish", "openSheet('bookingSheet')"],
   driverCalendarList: ["calendar", "Band vaqtingiz yo‘q", "Qatnov qo‘shish", "openSchedule()"],
   favoritesList: ["bookmark", "Saqlangan haydovchi yo‘q", "Yo‘nalishlarni ko‘rish", "qs('topicList').scrollIntoView({block:'center'})"],
-  notificationsList: ["bell", "Hozircha xabar yo‘q"], newsList: ["news", "Hozircha yangilik yo‘q"],
+  notificationsList: ["bell", "Hozircha xabar yo‘q"],
   ticketsList: ["headset", "Murojaat yubormagansiz", "Yordam so‘rash", "openSheet('supportSheet')"]
 };
 
@@ -498,7 +498,7 @@ window.nav = async (where)=>{
       openIntro();
     }
     const shown = qs("activitySelect").value;
-    await Promise.all([loadAds(), showActivity(shown), workingAsDriver() && loadDriverTrips(), workingAsDriver() && shown !== "ordersList" && loadOrders()]);
+    await Promise.all([loadAds(), showActivity(shown), loadNews().catch(()=>{}), workingAsDriver() && loadDriverTrips(), workingAsDriver() && shown !== "ordersList" && loadOrders()]);
   }
   if(where==="profile"){
     setActiveNav("profile");
@@ -513,10 +513,7 @@ window.nav = async (where)=>{
   if(where==="admin"){
     if(!TG_AUTH?.is_admin)return toast("Admin ruxsati kerak",true);
     showScreen("screen-admin");
-    adminRefresh();
-    loadSmartAdmin();
-    loadBot();
-    loadAdminTopics();
+    openAdmin();
   }
 };
 
@@ -663,7 +660,7 @@ function updateTelegramBackButton(){
   try{
     const openSheetEl = document.querySelector('.sheet-wrap.open');
     const activeScreen = document.querySelector('.screen.active')?.id || '';
-    const needBack = !!openSheetEl || ["screen-topic","screen-map","screen-profile-view","screen-admin","screen-chat","screen-chats","screen-parcels","screen-schedule"].includes(activeScreen);
+    const needBack = !!openSheetEl || ["screen-topic","screen-map","screen-profile-view","screen-admin","screen-chat","screen-chats","screen-parcels","screen-schedule","screen-news"].includes(activeScreen);
     if(needBack) Telegram.WebApp.BackButton.show();
     else Telegram.WebApp.BackButton.hide();
   }catch(e){}
@@ -1647,25 +1644,6 @@ window.loadTopDrivers = async ()=>{
   }catch(e){ activityError(el); }
 };
 
-window.loadNews = async ()=>{
-  const el = qs("newsList");
-  if(!el) return;
-  try{
-    const r = await apiFetch(API + "/api/news");
-    if(!r.ok) throw new Error("activity_unavailable");
-    const j = await r.json();
-    const list = j.news || [];
-    if(!list.length){ el.innerHTML = ""; return; }
-    el.innerHTML = listTitle("news", "Yangiliklar");
-    list.slice(0,5).forEach(n=>{
-      const div = document.createElement("div");
-      div.className = "card";
-      div.innerHTML = `<div style="font-weight:900;">${escapeHtml(n.title)}</div><div class="muted small">${escapeHtml(n.body)}</div>`;
-      el.appendChild(div);
-    });
-  }catch(e){ activityError(el); }
-};
-
 window.toggleFavorite = async (driverPhone)=>{
   const p = getProfile();
   if(!p) return;
@@ -1924,26 +1902,26 @@ window.loadSupportTicketsAdmin = async ()=>{
     const r = await adminFetch(API + "/api/support/tickets");
     const j = await r.json();
     const list = j.tickets || [];
-    if(!list.length){ el.innerHTML = `<div class="muted small">Ticket yo‘q</div>`; return; }
+    if(!list.length){ el.innerHTML = emptyState("chat", "Murojaat yo‘q"); return; }
     el.innerHTML = "";
     list.slice(0,20).forEach(t=>{
       const d=document.createElement("div"); d.className="card";
-      d.innerHTML = `<div style="font-weight:900;">${escapeHtml(t.subject)} (${escapeHtml(t.user_phone)})</div><div class="muted small">${escapeHtml(t.message)}</div><div class="row2" style="margin-top:8px;"><input id="ticket-reply-${escapeHtml(t.id)}" placeholder="Admin javobi"/><button class="btn" onclick="replySupportTicket('${escapeJs(t.id)}')">Javob</button></div>`;
+      d.innerHTML = `<b>${escapeHtml(t.subject)}</b><div class="muted small">${escapeHtml(t.user_phone)}</div><p>${escapeHtml(t.message)}</p><div class="ticket-reply"><input id="ticket-reply-${escapeHtml(t.id)}" aria-label="Javob" placeholder="Javob yozing"/><button class="btn primary" onclick="replySupportTicket('${escapeJs(t.id)}')">Javob</button></div>`;
       el.appendChild(d);
     });
-  }catch(e){ el.innerHTML = `<div class="muted small">Ticket load error</div>`; }
+  }catch(e){ el.innerHTML = `<div class="muted small">Murojaatlar yuklanmadi</div>`; }
 };
 
 window.replySupportTicket = async (ticketId)=>{
   const reply = qs(`ticket-reply-${ticketId}`)?.value.trim();
-  if(!reply) return toast("Reply yozing", true);
+  if(!reply) return toast("Javob yozing", true);
   try{
     const r = await adminFetch(API + `/api/support/tickets/${ticketId}/reply`, { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({ reply, status:"answered" }) });
     const j = await r.json();
     if(!r.ok || !j.ok) throw new Error();
-    toast("Ticketga javob yuborildi");
-    await loadSupportTicketsAdmin();
-  }catch(e){ toast("Reply error", true); }
+    toast("Javob yuborildi");
+    await Promise.all([loadSupportTicketsAdmin(), adminRefresh()]);
+  }catch(e){ toast("Javob yuborilmadi", true); }
 };
 
 // =================== ORDERS (Ride Request) ===================
@@ -2026,7 +2004,16 @@ function orderCard(o, p, role){
   // the driver sees the same state from the other side
   const label = !mineClient && { pending:"Yangi", offered:"Javob kutilmoqda" }[o.status] || orderStatusLabel(o.status);
   let actions = "";
-  if(role === "driver" && !mineClient && o.status === "pending"){
+  if(o.parcel && !mineClient && o.status === "pending"){
+    // One tap takes it at the sender's price; without a price, or for another one, the field is there.
+    actions += `
+      ${o.desired_price ? `<button class="btn primary lg full take-parcel" onclick="respondOrder('${id}','accept','${escapeJs(o.desired_price)}')">${ICON("check")} ${escapeHtml(moneyPretty(o.desired_price))} so‘mga qabul qilish</button>` : ""}
+      <div class="parcel-offer">
+        <input id="offer-${hid}" aria-label="Narxingiz" placeholder="${o.desired_price ? "Boshqa narx" : "Narxingiz, so‘m"}" inputmode="numeric" />
+        <button class="btn ${o.desired_price ? "" : "primary"}" onclick="respondOrder('${id}','accept')">${o.desired_price ? "Taklif qilish" : ICON("check") + " Qabul qilish"}</button>
+      </div>
+      <button class="btn ghost full" onclick="respondOrder('${id}','reject')">Menga to‘g‘ri kelmaydi</button>`;
+  }else if(role === "driver" && !mineClient && o.status === "pending"){
     actions += `
       <div class="row2">
         <input id="offer-${hid}" placeholder="Narx taklifi" inputmode="numeric" />
@@ -2231,10 +2218,10 @@ function rideStars(order, byClient){
   return box;
 }
 
-window.respondOrder = async (orderId, action)=>{
+window.respondOrder = async (orderId, action, price)=>{
   const p = getProfile();
   if(!p) return;
-  const offer_price = qs(`offer-${orderId}`)?.value.trim() || "";
+  const offer_price = String(price || parsePrice(qs(`offer-${orderId}`)?.value || "") || "");
   const reason = qs(`reject-${orderId}`)?.value.trim() || "";
   if(action==="accept" && (!/^\d+$/.test(offer_price) || Number(offer_price)<1 || Number(offer_price)>1e9)) return toast("Narxni kiriting",true);
 
@@ -2246,10 +2233,11 @@ window.respondOrder = async (orderId, action)=>{
     });
     const j = await r.json();
     if(!r.ok || !j.ok) throw new Error("respond_fail");
-    toast(action === "accept" ? "Narx taklifi yuborildi" : "Rad etildi");
+    toast(action !== "accept" ? "Ro‘yxatdan olib tashlandi" : "Yuborildi. Tasdiqlansa, xabar keladi.");
     await loadOrders();
   }catch(e){
-    toast("Order javob xatolik", true);
+    toast("Yuborilmadi. Buyurtmani boshqa odam olgan bo‘lishi mumkin.", true);
+    loadOrders();
   }
 };
 
@@ -2303,48 +2291,10 @@ function adminFetch(url, options={}){
   return fetch(url,{...options,headers});
 }
 
-window.adminRefresh = async ()=>{
-  try{
-    const [aRes, mRes, oRes, xRes] = await Promise.all([
-      adminFetch(API + "/api/admin/analytics"),
-      adminFetch(API + "/api/admin/monetization"),
-      adminFetch(API + "/api/orders/stats"),
-      adminFetch(API + "/api/admin/ops-analytics")
-    ]);
-    if([aRes,mRes,oRes,xRes].some(r=>!r.ok))throw Error("admin_access");
-    const a = await aRes.json();
-    const m = await mRes.json();
-    const o = await oRes.json();
-    const x = await xRes.json();
-
-    const d = m.driver_of_week;
-    const deal = m.daily_deal;
-    const driverLine = d ? ` | DoW: ${d.phone} (${d.points}pt)` : " | DoW: —";
-    const dealLine = deal ? ` | Deal: ${deal.title}` : " | Deal: —";
-
-    const os = o.stats || {};
-    const topCancel = (os.cancel_reasons && os.cancel_reasons[0]) ? `${os.cancel_reasons[0].reason} (${os.cancel_reasons[0].count})` : "—";
-
-    qs("adminStats").innerText =
-      `Ads: ${a.ads} | Users: ${a.users} | Likes: ${a.likes} | Views: ${a.views}` +
-      ` | VIP: ${m.vip_active} | Boost: ${m.boost_active} | Promo: ${m.promo_active}` +
-      ` | Donate: ${moneyPretty(m.donations_total)} so'm` +
-      ` | Orders: ${os.total||0} (cancel:${os.canceled||0}, done:${os.done||0})` +
-      ` | CancelTop: ${topCancel}` + driverLine + dealLine;
-
-    const xa = x.analytics || {};
-    const topRoute = (xa.top_routes && xa.top_routes[0]) ? `${xa.top_routes[0].from}→${xa.top_routes[0].to} (${xa.top_routes[0].count})` : "—";
-    const topDriver = (xa.top_drivers && xa.top_drivers[0]) ? `${xa.top_drivers[0].phone} (${xa.top_drivers[0].points})` : "—";
-    qs("opsAnalytics").innerText = `Ops: topRoute=${topRoute} | topDriver=${topDriver} | cancelRate=${xa.cancellation_rate||0}% | hiddenAds=${xa.hidden_ads||0} | openTickets=${xa.open_tickets||0}`;
-  }catch(e){
-    qs("adminStats").innerText = "Error";
-  }
-};
-
 window.adminGrantVip = async ()=>{
   const phone = qs("vip-phone")?.value.trim();
   const days = parseInt(qs("vip-days")?.value || "30", 10);
-  if(!phone) return toast("Phone kerak", true);
+  if(!phone) return toast("Telefon raqamini kiriting", true);
   try{
     const r = await adminFetch(API + "/api/admin/vip/grant", {
       method:"POST",
@@ -2356,14 +2306,14 @@ window.adminGrantVip = async ()=>{
     toast("💎 VIP berildi");
     await adminRefresh();
   }catch(e){
-    toast("VIP error", true);
+    toast("VIP berilmadi. Raqamni tekshiring.", true);
   }
 };
 
 window.adminBoostAd = async ()=>{
   const ad_id = qs("boost-ad-id")?.value.trim();
   const days = parseInt(qs("boost-days")?.value || "7", 10);
-  if(!ad_id) return toast("Ad ID kerak", true);
+  if(!ad_id) return toast("E’lon ID kiriting", true);
   try{
     const r = await adminFetch(API + "/api/admin/boost", {
       method:"POST",
@@ -2372,10 +2322,10 @@ window.adminBoostAd = async ()=>{
     });
     const j = await r.json();
     if(!r.ok || !j.ok) throw new Error("boost_fail");
-    toast("📢 Boost yoqildi");
+    toast("E’lon ko‘tarildi");
     await adminRefresh();
   }catch(e){
-    toast("Boost error", true);
+    toast("E’lon ko‘tarilmadi. ID ni tekshiring.", true);
   }
 };
 
@@ -2383,7 +2333,7 @@ window.adminCreatePromo = async ()=>{
   const code = qs("promo-code")?.value.trim();
   const discount_percent = parseInt(qs("promo-discount")?.value || "10", 10);
   const max_uses = parseInt(qs("promo-uses")?.value || "1", 10);
-  if(!code) return toast("Promo code kerak", true);
+  if(!code) return toast("Promo kodni kiriting", true);
   try{
     const r = await adminFetch(API + "/api/admin/promo", {
       method:"POST",
@@ -2395,14 +2345,14 @@ window.adminCreatePromo = async ()=>{
     toast("🎟 Promo yaratildi");
     await adminRefresh();
   }catch(e){
-    toast("Promo error", true);
+    toast("Promo kod yaratilmadi", true);
   }
 };
 
 window.adminSetDailyDeal = async ()=>{
   const title = qs("deal-title")?.value.trim();
   const body = qs("deal-body")?.value.trim();
-  if(!title || !body) return toast("Deal title/body kerak", true);
+  if(!title || !body) return toast("Sarlavha va matnni kiriting", true);
   try{
     const r = await adminFetch(API + "/api/admin/daily-deal", {
       method:"POST",
@@ -2411,10 +2361,10 @@ window.adminSetDailyDeal = async ()=>{
     });
     const j = await r.json();
     if(!r.ok || !j.ok) throw new Error("deal_fail");
-    toast("🔥 Daily deal saqlandi");
+    toast("Kun taklifi saqlandi");
     await adminRefresh();
   }catch(e){
-    toast("Deal error", true);
+    toast("Kun taklifi saqlanmadi", true);
   }
 };
 
@@ -2457,37 +2407,16 @@ window.applyPromoCode = async ()=>{
 };
 
 
-window.adminPostNews = async ()=>{
-  const title = qs("adminNewsTitle")?.value.trim();
-  const body = qs("adminNewsBody")?.value.trim();
-  if(!title || !body) return toast("News title/body kerak", true);
-  try{
-    const r = await adminFetch(API + "/api/admin/news", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({ title, body }) });
-    const j = await r.json();
-    if(!r.ok || !j.ok) throw new Error();
-    toast("News post qilindi");
-    await loadNews();
-  }catch(e){ toast("News error", true); }
-};
-
 window.adminVerifyDriver = async (verified)=>{
   const phone = qs("verify-phone")?.value.trim();
-  if(!phone) return toast("Driver phone kerak", true);
+  if(!phone) return toast("Telefon raqamini kiriting", true);
   try{
     const r = await adminFetch(API + `/api/admin/drivers/${encodeURIComponent(phone)}/verify`, { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({ verified }) });
     const j = await r.json();
     if(!r.ok || !j.ok) throw new Error();
-    toast(verified ? "Driver verified" : "Driver unverified");
+    toast(verified ? "Haydovchi tasdiqlandi" : "Tasdiq olib tashlandi");
     await loadTopDrivers();
-  }catch(e){ toast("Verify error", true); }
-};
-
-window.adminClearAll = async ()=>{
-  toast("Clear ALL xavfsizlik sabab o‘chirildi", true);
-};
-
-window.adminUploadBanner = async ()=>{
-  toast("Daily Deal banner orqali boshqariladi ✅");
+  }catch(e){ toast("Holat o‘zgarmadi. Raqamni tekshiring.", true); }
 };
 
 
@@ -2545,9 +2474,9 @@ document.addEventListener("DOMContentLoaded", async ()=>{
         }
         if(document.querySelector('#screen-topic.active,#screen-map.active')) return nav('home');
         if(document.querySelector('#screen-profile-view.active')) return nav('home');
-        if(document.querySelector('#screen-admin.active')) return nav('home');
+        if(document.querySelector('#screen-admin.active')) return adminBack();
         if(document.querySelector('#screen-chat.active')) return closeChat();
-        if(document.querySelector('#screen-chats.active,#screen-parcels.active,#screen-schedule.active')) return nav('home');
+        if(document.querySelector('#screen-chats.active,#screen-parcels.active,#screen-schedule.active,#screen-news.active')) return nav('home');
       });
 
       Telegram.WebApp.onEvent('themeChanged', ()=>{
@@ -2580,6 +2509,7 @@ document.addEventListener("DOMContentLoaded", async ()=>{
   initTravel();
   initHome();
   initTopics();
+  initAdmin();
   await startAuthenticatedApp();
 
 });

@@ -32,7 +32,7 @@ const TILES = {
   top: ["trophy", "Top", activity("topDrivers")],
   saved: ["bookmark", "Saqlangan", activity("favoritesList")],
   notes: ["bell", "Xabarlar", activity("notificationsList")],
-  news: ["news", "Yangilik", activity("newsList")],
+  news: ["news", "Yangilik", goTo(()=> openNews())],
   places: ["pin", "Manzillarim", ()=> openSheet("placesSheet")],
   radar: ["cash", "Narx radari", ()=> openSheet("radarSheet")],
   help: ["headset", "Yordam", ()=> openSheet("supportSheet")],
