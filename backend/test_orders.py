@@ -3,6 +3,7 @@ import unittest
 from unittest.mock import patch
 
 import db
+import news
 import smart
 import social
 import bot
@@ -234,7 +235,7 @@ class OrderTests(unittest.TestCase):
 
     @patch.object(db, "now_ts", return_value=1700000000)
     def test_repeated_actions_in_same_second(self, _clock):
-        for action in (lambda:db.create_ticket("123","s","m"),lambda:db.add_news("t","b"),
+        for action in (lambda:db.create_ticket("123","s","m"),
                        lambda:db.set_daily_deal("t","b"),lambda:db.push_notification("123","t","b"),
                        lambda:db.add_report("x","123","spam"),
                        lambda:db.grant_vip("456"),lambda:db.boost_ad("x","456"),
@@ -432,12 +433,12 @@ class OrderTests(unittest.TestCase):
         db.create_promo("x",10);db.create_promo("X",20,2)
         self.assertEqual(db.apply_promo("x")["discount_percent"],20)
         db.add_donation("123",5000);db.set_daily_deal("t","b");db.add_like("a","456");db.add_view("a","v")
-        db.toggle_favorite("123","456");db.create_ticket("123","s","m");db.add_news("t","b");db.add_route_subscription("123","A","B")
+        db.toggle_favorite("123","456");db.create_ticket("123","s","m");news.add("t","b");db.add_route_subscription("123","A","B")
         db.set_driver_verified("456",1);db.recalc_driver_level_and_trust("456")
         self.assertTrue(smart.driver_verified("456"))
         for url in ("analytics","monetization","ops-analytics","reports","accounts","safety"):
             self.assertEqual(self.client.get("/api/admin/"+url,headers=auth_headers(10)).status_code,200,url)
-        for url in ("ads","topics","orders/stats","driver-of-week","daily-deal","drivers/top","drivers/456/profile","drivers/456/reviews","news",
+        for url in ("ads","topics","orders/stats","driver-of-week","daily-deal","drivers/top","drivers/456/profile","drivers/456/reviews","news","banner",
                     "favorites?user_phone=123","notifications?user_phone=123","support/tickets?user_phone=123",
                     "subscriptions/routes?user_phone=123","moderation/score?actor_phone=123","bookings/reminders",
                     "smart/match?from=A&to=B&seats=1&max_price=100"):
@@ -557,6 +558,33 @@ class OrderTests(unittest.TestCase):
             self.client.post("/api/admin/bot",json={"enabled":True},headers=auth_headers(10))
         self.assertTrue(dict(calls)["setWebhook"]["url"].endswith("/api/bot/webhook"))
 
+    def test_news_pictures_likes_and_banner(self):
+        photo="data:image/png;base64,iVBORw0KGgo="
+        def admin(method,url,data=None,uid=10):return getattr(self.client,method)("/api/admin/"+url,json=data,headers=auth_headers(uid))
+        def read(uid=1):return self.client.get("/api/news",headers=auth_headers(uid)).json["news"]
+        self.assertEqual(admin("post","news",{"title":"t","body":"b"},uid=1).status_code,403)
+        for bad in ("https://x.uz/a.png","data:image/svg+xml;base64,AAAA","data:image/png;base64,AAA","data:image/png;base64,"+"A"*1_500_000):
+            with self.subTest(bad=bad[:30]):
+                self.assertEqual(admin("post","news",{"title":"t","body":"b","image":bad}).status_code,400)
+                self.assertEqual(admin("post","banner",{"image":bad}).status_code,400)
+        news_id=admin("post","news",{"title":"Yangi yo‘l","body":"matn","image":photo}).json["id"]
+        item,=read()
+        self.assertEqual((item["title"],item["likes"],item["liked"]),("Yangi yo‘l",0,False))
+        picture=self.client.get("/api/media/"+item["image"])   # an <img> sends no signature
+        self.assertEqual((picture.status_code,picture.mimetype,picture.data[:4]),(200,"image/png",b"\x89PNG"))
+        self.assertIn("immutable",picture.headers["Cache-Control"]);self.assertEqual(self.client.get("/api/media/x").headers["Cache-Control"],"no-store")
+        def like(uid,liked,target=news_id):return self.client.post(f"/api/news/{target}/like",json={"liked":liked},headers=auth_headers(uid))
+        self.assertEqual([like(1,True).json["likes"],like(1,True).json["likes"],like(2,True).json["likes"],like(1,False).json["likes"]],[1,1,2,1])
+        self.assertEqual([read(1)[0]["liked"],read(2)[0]["liked"]],[False,True])
+        self.assertEqual([like(1,"x").status_code,like(1,True,"no").status_code],[400,404])
+        self.assertEqual([admin("delete","news/"+news_id).status_code,admin("delete","news/"+news_id).status_code,read()],[200,404,[]])
+        self.assertEqual(self.client.get("/api/media/"+item["image"]).status_code,404)
+        def banner():return self.client.get("/api/banner",headers=auth_headers(1)).json["image"]
+        self.assertEqual(banner(),"")
+        first=admin("post","banner",{"image":photo}).json["image"];second=admin("post","banner",{"image":photo}).json["image"]
+        self.assertEqual((banner(),self.client.get("/api/media/"+first).status_code,self.client.get("/api/media/"+second).status_code),(second,404,200))
+        self.assertEqual((admin("post","banner",{"image":""}).status_code,banner()),(200,""))
+
     def test_parcels(self):
         good={"from":"Ingichka","to":"Samarqand","ride_time":"2030-01-01T10:00","size":"small","item":"Hujjat","recipient_name":"Vali",
               "recipient_phone":"+998901112233","consent":True,"price":"20000","photo":"data:image/jpeg;base64,AAAA","note":"maxfiy"}
@@ -567,17 +595,19 @@ class OrderTests(unittest.TestCase):
         with patch.object(smart,"deliver") as deliver:order=send().json["order"]["id"]
         self.assertEqual((deliver.call_args.args[0],deliver.call_args.args[2]),(["2"],"parcels"))
         self.assertIn("Yangi posilka",deliver.call_args.args[1]);self.assertNotIn("Vali",deliver.call_args.args[1])
-        r=self.client.get("/api/parcels?role=driver",headers=auth_headers(2));item,=r.json["parcels"]
+        r=self.client.get("/api/parcels",headers=auth_headers(2));item,=r.json["parcels"]
         self.assertEqual((item["parcel"]["item"],item["parcel"]["photo"],item["client_phone"]),("Hujjat",good["photo"],""))
         for private in ("Vali","998901112233","maxfiy"):self.assertNotIn(private,r.get_data(as_text=True))
-        self.assertEqual(self.client.get("/api/parcels",headers=auth_headers(3)).json["parcels"],[])
+        other=self.client.get("/api/parcels",headers=auth_headers(3))   # everybody may take an open parcel, without the recipient
+        self.assertEqual([o["id"] for o in other.json["parcels"]],[order]);self.assertNotIn("Vali",other.get_data(as_text=True))
         own=self.client.post("/api/parcels",json=good,headers=auth_headers(2)).json["order"]["id"]   # a driver sends one too
-        rows=self.client.get("/api/parcels?role=driver",headers=auth_headers(2)).json["parcels"]
+        rows=self.client.get("/api/parcels",headers=auth_headers(2)).json["parcels"]
         self.assertEqual({o["id"]:o["client_phone"] for o in rows},{own:"456",order:""})
         self.assertIsNone(smart.ride_data(order,"456"))
         with patch.object(smart,"deliver") as deliver:
             self.assertEqual(self.post(f"/api/orders/{order}/respond",{"driver_phone":"456","action":"accept","offer_price":"25000"}).status_code,200)
         self.assertIn("Posilka bo‘limida",deliver.call_args.args[1])
+        self.assertNotIn(order,[o["id"] for o in self.client.get("/api/parcels",headers=auth_headers(3)).json["parcels"]])   # taken
         self.post(f"/api/orders/{order}/offer",{"client_phone":"123","accept":True})
         self.assertIn("Vali, +998901112233",smart.ride_data(order,"456")["details"])
 

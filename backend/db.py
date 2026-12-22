@@ -342,11 +342,13 @@ def init_db() -> None:
     import social
     import travel
     import topics
+    import news
     import bot
     smart.init()
     social.init()
     travel.init()
     topics.init()
+    news.init()
     bot.init()
 
 
@@ -1102,21 +1104,6 @@ def list_reports() -> List[Dict[str, Any]]:
     rows = cur.execute("SELECT * FROM reports ORDER BY created_at DESC").fetchall()
     conn.close()
     return [{"id":r["id"],"ad_id":r["ad_id"],"reporter_phone":r["reporter_phone"],"reason":r["reason"],"created_at":r["created_at"]} for r in rows]
-
-
-def add_news(title: str, body: str, image: str = "") -> Dict[str, Any]:
-    nid = f"news_{uuid.uuid4().hex}"
-    conn = get_conn(); cur = conn.cursor()
-    cur.execute("INSERT INTO news (id, title, body, image, created_at) VALUES (?,?,?,?,?)", (nid, title, body, image, now_ts()))
-    conn.commit(); conn.close()
-    return {"id": nid, "title": title, "body": body, "image": image}
-
-
-def list_news() -> List[Dict[str, Any]]:
-    conn = get_conn(); cur = conn.cursor()
-    rows = cur.execute("SELECT * FROM news ORDER BY created_at DESC").fetchall()
-    conn.close()
-    return [{"id":r["id"],"title":r["title"],"body":r["body"],"image":r["image"],"created_at":r["created_at"]} for r in rows]
 
 
 def push_notification(user_phone: str, title: str, body: str) -> Dict[str, Any]:

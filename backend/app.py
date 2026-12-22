@@ -13,6 +13,7 @@ import smart
 import social
 import travel
 import topics
+import news
 import bot
 import logging
 import math
@@ -120,7 +121,7 @@ QUERY_FIELDS = {
 }
 PATH_FIELDS = {"api_user_stats","api_driver_availability","api_driver_calendar"}
 BOUND_READS = {"api_topics_list","api_ads_list","api_ads_get","api_driver_of_week","api_daily_deal_get",
-    "api_top_drivers","api_driver_profile","api_driver_reviews","api_news_list",
+    "api_top_drivers","api_driver_profile","api_driver_reviews","api_news_list","api_news_like","api_banner_get",
     "api_payment_providers","api_maps_deeplink","api_ads_view","api_ads_like",
     "api_promo_apply","api_ws_ticket","api_account_notify","api_smart_ride","api_smart_location",
     "api_smart_alert","api_smart_match","api_mark_notifications","api_smart_pin_reset",
@@ -134,7 +135,7 @@ def require_bound_identity():
     if request.method=="OPTIONS" or not request.path.startswith("/api/"):
         return
     ep=request.endpoint
-    if ep in ("health","api_auth_telegram","api_ws_verify","api_bot_webhook"):
+    if ep in ("health","api_auth_telegram","api_ws_verify","api_bot_webhook","api_media"):
         return
     if getattr(g,"admin",False):
         return
@@ -176,7 +177,7 @@ def require_bound_identity():
 @app.after_request
 def no_private_cache(response):
     if request.path.startswith("/api/"):
-        response.headers["Cache-Control"]="no-store"
+        response.headers.setdefault("Cache-Control","no-store")
     return response
 
 
@@ -663,11 +664,10 @@ def api_parcels_create():
 
 @app.get("/api/parcels")
 def api_parcels_list():
-    driver=request.args.get("role")=="driver" and bool(g.account["driver_allowed"])
+    # Whoever is heading that way may carry a parcel, also with the passenger role switched on.
     phone=g.account["phone"]
-    rows=orders_for(phone,"client")+(orders_for(phone,"driver") if driver else [])   # a driver may send parcels too
-    rows=sorted((o for o in rows if o["service_kind"]=="delivery"),key=lambda o:o["created_at"],reverse=True)
-    return jsonify(ok=True,parcels=travel.add_parcels(rows[:30]))
+    own,others=([o for o in orders_for(phone,role) if o["service_kind"]=="delivery"][:30] for role in ("client","driver"))
+    return jsonify(ok=True,parcels=travel.add_parcels(own+(others if g.account["driver_allowed"] else [])))
 
 
 @app.get("/api/schedules")
@@ -994,17 +994,52 @@ def api_reports_list():
 @app.post("/api/admin/news")
 def api_news_create():
     data = request.get_json(force=True) or {}
-    title = str(data.get("title", "")).strip()
-    body = str(data.get("body", "")).strip()
-    image = str(data.get("image", "")).strip()
+    title, body = str(data.get("title") or "").strip()[:120], str(data.get("body") or "").strip()[:3000]
     if not title or not body:
-      return jsonify({"ok": False, "error": "missing_fields"}), 400
-    return jsonify({"ok": True, "news": db.add_news(title, body, image)})
+        return jsonify({"ok": False, "error": "missing_fields"}), 400
+    return jsonify({"ok": True, "id": news.add(title, body, data.get("image") or "")})
+
+
+@app.delete("/api/admin/news/<news_id>")
+def api_news_delete(news_id):
+    ok = news.delete(news_id)
+    return jsonify({"ok": ok}), 200 if ok else 404
 
 
 @app.get("/api/news")
 def api_news_list():
-    return jsonify({"ok": True, "news": db.list_news()})
+    return jsonify({"ok": True, "news": news.latest(g.account["phone"] if g.get("account") else "")})
+
+
+@app.post("/api/news/<news_id>/like")
+def api_news_like(news_id):
+    liked = (request.get_json(force=True) or {}).get("liked")
+    if type(liked) is not bool:
+        return jsonify({"ok": False, "error": "invalid_input"}), 400
+    likes = news.like(news_id, g.account["phone"], liked)
+    if likes is None:
+        return jsonify({"ok": False, "error": "not_found"}), 404
+    return jsonify({"ok": True, "likes": likes})
+
+
+@app.get("/api/banner")
+def api_banner_get():
+    return jsonify({"ok": True, "image": news.banner()})
+
+
+@app.post("/api/admin/banner")
+def api_banner_set():
+    return jsonify({"ok": True, "image": news.set_banner((request.get_json(force=True) or {}).get("image") or "")})
+
+
+# <img> can't send Telegram's signature, so pictures an admin published are open to anyone with their random id.
+@app.get("/api/media/<media_id>")
+def api_media(media_id):
+    found = news.media(media_id)
+    if not found:
+        return jsonify({"ok": False, "error": "not_found"}), 404
+    return app.response_class(found[1], mimetype=found[0], headers={
+        "Cache-Control": "public, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff"})
 
 
 # ---------------- Notifications / Booking / Subscription / Moderation ----------------
