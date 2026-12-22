@@ -756,6 +756,50 @@ body[data-screen="screen-chat"] .app{ padding-bottom: 0; }
 #banner.open i{ animation: bannerLeft 3s linear forwards; }
 @keyframes bannerLeft{ to{ transform: scaleX(0); } }
 #banner > .icon-btn{ position: absolute; top: calc(var(--safe-top) + 10px); right: 14px; }
+
+/* ---------------- DONATE ---------------- */
+.donate-hero{ display: flex; align-items: center; gap: 14px; padding: 14px 18px 14px 12px; border-radius: 26px; background: linear-gradient(120deg,color-mix(in srgb,var(--pink) 46%,var(--surface)),color-mix(in srgb,var(--violet) 26%,var(--surface))); }
+.donate-hero i{ flex: none; font-style: normal; font-size: 70px; line-height: 1; animation: topicFloat 3.6s ease-in-out infinite; }
+.donate-hero img{ display: block; width: 88px; height: 88px; filter: drop-shadow(0 8px 8px #0004); }
+.donate-hero b{ font-size: 20px; line-height: 1.2; letter-spacing: -.02em; }
+.donate-hero p{ margin: 5px 0 0; font-size: 15px; line-height: 1.35; }
+#donateGoal{ display: grid; gap: 8px; }
+#donateGoal[hidden]{ display: none; }
+#donateGoal div{ display: flex; justify-content: space-between; font-size: 15px; }
+#donateGoal small{ font-size: 14px; color: var(--text-2); }
+#donateGoal progress{ appearance: none; display: block; width: 100%; height: 12px; border: 0; border-radius: 6px; overflow: hidden; background: var(--surface-3); }
+#donateGoal progress::-webkit-progress-bar{ background: var(--surface-3); }
+#donateGoal progress::-webkit-progress-value{ border-radius: 6px; background: var(--pink); }
+#donateGoal progress::-moz-progress-bar{ background: var(--pink); }
+#donateState:empty{ display: none; }
+#donateForm[hidden]{ display: none; }
+#donateAmounts{ display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+#donateAmounts button{ min-width: 0; padding: 12px; display: grid; grid-template-columns: auto minmax(0,1fr); align-items: center; gap: 0 10px; text-align: left; border-radius: 20px; color: var(--text); background: var(--surface-2); border: 2px solid transparent; transition: transform .16s var(--ease), border-color .2s; }
+#donateAmounts button:active{ transform: scale(.95); }
+#donateAmounts i{ grid-row: 1/span 2; font-style: normal; font-size: 34px; line-height: 1; }
+#donateAmounts img{ display: block; width: 44px; height: 44px; }
+#donateAmounts b{ font-size: 18px; letter-spacing: -.02em; }
+#donateAmounts small{ font-size: 13.5px; color: var(--text-2); }
+#donateAmounts [aria-pressed="true"]{ border-color: var(--pink); background: color-mix(in srgb,var(--pink) 16%,var(--surface)); }
+#donateAmounts [aria-pressed="true"] i{ animation: topicPop .5s var(--spring); }
+.donate-card{ padding: 18px 20px; border-radius: 24px; color: #fff; background: radial-gradient(circle at 90% 0,#ffffff38,transparent 45%),linear-gradient(130deg,#7a2bbf,#b3236b); box-shadow: 0 12px 26px -12px #b3236b; }
+.donate-card > span{ font-size: 14px; }
+.donate-card > b{ display: block; margin: 10px 0 16px; font-size: clamp(19px,6vw,25px); letter-spacing: .03em; white-space: nowrap; font-variant-numeric: tabular-nums; user-select: text; -webkit-user-select: text; }
+.donate-card div{ display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.donate-card div span{ min-width: 0; font-size: 15px; font-weight: 650; overflow-wrap: anywhere; }
+.donate-card button{ flex: none; min-height: 44px; padding: 0 18px; border-radius: 22px; font-size: 15px; font-weight: 700; color: #5a1580; background: #fff; }
+#donateMine h3,#donateTop h3{ margin: 6px 0; font-size: 18px; }
+#donateMine ul,#donateTop ol{ margin: 0; padding: 0; list-style: none; }
+#donateMine li,#donateTop li{ display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; font-size: 16px; }
+#donateMine li + li,#donateTop li + li{ border-top: 1px solid var(--line); }
+#donateMine small{ display: block; font-size: 14px; color: var(--muted); }
+#donateTop i{ flex: none; width: 34px; font-style: normal; font-size: 18px; text-align: center; color: var(--text-2); }
+#donateTop img{ display: block; width: 34px; height: 34px; }
+#donateTop li span{ flex: 1; min-width: 0; overflow-wrap: anywhere; }
+#donateTop .me span{ font-weight: 750; }
+#adminClaims{ margin-bottom: 14px; }
+.claim{ display: grid; gap: 10px; }
+.claim .order-head b{ font-size: 21px; }
 .ticket-reply{ display: flex; gap: 8px; margin-top: 10px; }
 .ticket-reply input{ flex: 1; min-width: 0; }
 #adminTickets p{ margin: 8px 0 0; overflow-wrap: anywhere; }
