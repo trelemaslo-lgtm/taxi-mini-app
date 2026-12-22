@@ -218,8 +218,8 @@ class OrderTests(unittest.TestCase):
         self.assertEqual(self.post("/api/bookings",json={**booking,"ad_id":"fresh"}).status_code,200)
 
     def test_bad_ad_input_is_rejected(self):
-        ad={"role":"driver","name":"T","phone":"456","from":"A","to":"B","type":"now","price":"1000","seats":2}
-        for bad in ({"seats":"abc"},{"seats":-1},{"seats":99},{"role":"admin"}):
+        ad={"topic_id":"first-1","role":"driver","name":"T","phone":"456","type":"now","price":"1000","seats":2}
+        for bad in ({"topic_id":""},{"topic_id":"none"},{"contact_phone":"12345"},{"contact_phone":"<b>998901112233"},{"seats":"abc"},{"seats":-1},{"seats":99},{"role":"admin"}):
             with self.subTest(bad=bad):
                 self.assertEqual(self.client.post("/api/ads",json={**ad,**bad},headers=auth_headers(2)).status_code,400)
         self.assertEqual(self.client.post("/api/ads",json=ad,headers=auth_headers(2)).status_code,200)
@@ -287,14 +287,63 @@ class OrderTests(unittest.TestCase):
 
     def test_ad_price_and_route_are_checked(self):
         self.assertEqual(self.share(60,signed_contact(60,"998901110060")).status_code,200)
-        ad={"role":"client","name":"P","phone":"+998901110060","from":" Ingichka ","to":"Samarqand","type":"now","price":25000,"seats":1}
+        fixed=self.topic(kind="price",name="25 ming",price=25000).json["id"]
+        ad={"topic_id":"first-1","role":"client","name":"P","phone":"+998901110060","from":" Ingichka ","to":"Samarqand","type":"now","price":25000,"seats":1}
         post=lambda **kw:self.client.post("/api/ads",json={**ad,**kw},headers=auth_headers(60))
-        for bad in ({"price":"abc"},{"price":"-5"},{"price":"12.5"},{"price":"0"},{"price":"\u0662"},{"from":"  "},{"to":"ingichka"}):
+        for bad in ({"price":"abc"},{"price":"-5"},{"price":"12.5"},{"price":"0"},{"price":"\u0662"},{"topic_id":fixed,"from":"  "},{"topic_id":fixed,"to":"ingichka"}):
             with self.subTest(bad=bad):
                 self.assertEqual(post(**bad).status_code,400)
-        self.assertEqual(post().status_code,200)
+        self.assertEqual(post(price=30000).status_code,200)   # the topic decides the route
+        self.assertEqual(post(topic_id=fixed,price=1).status_code,200)   # and here the price
         ads=self.client.get("/api/ads",headers=auth_headers(60)).json
-        self.assertEqual([(x["from"],x["price"]) for x in ads],[("Ingichka","25000")])
+        self.assertEqual({(x["from"],x["to"],x["price"]) for x in ads},{("Samarqand","Toshkent","30000"),("Ingichka","Samarqand","25000")})
+
+    def topic(self,uid=10,**data):
+        return self.client.post("/api/admin/topics",headers=auth_headers(uid),json={"kind":"route","name":"Mavzu","emoji":"🚕","color":"blue",**data})
+
+    def test_admin_manages_topics(self):
+        names=lambda:[t["name"] for t in self.client.get("/api/topics",headers=auth_headers(1)).json["topics"]]
+        self.assertEqual(names(),["Samarqand – Toshkent","Toshkent – Samarqand"])
+        route={"from":"Ingichka","to":"Navoiy"}
+        self.assertEqual(self.topic(1,**route).status_code,403)
+        self.assertEqual(self.client.delete("/api/admin/topics/first-1",headers=auth_headers(1)).status_code,403)
+        for bad in ({"name":" "},{"name":"x"*41},{"kind":"x"},{"color":"url(x)"},{"emoji":"<b>"},{"emoji":"a"},{"emoji":""},{"to":"ingichka"},{"kind":"price"},{"kind":"price","price":"5"},{"kind":"price","price":0}):
+            with self.subTest(bad=bad):self.assertEqual(self.topic(**{**route,**bad}).status_code,400)
+        tid=self.topic(**route,emoji="👨‍👩‍👧‍👦").json["id"]
+        self.assertEqual(self.topic(**route,id=tid,name="Navoiy yo‘li",color="pink",emoji="❄️").json["id"],tid)
+        self.assertEqual(self.topic(**route,id="missing").status_code,404)
+        self.assertEqual(names(),["Samarqand – Toshkent","Toshkent – Samarqand","Navoiy yo‘li"])
+        for t in (tid,"first-1","first-2"):self.assertEqual(self.client.delete("/api/admin/topics/"+t,headers=auth_headers(10)).status_code,200)
+        self.assertEqual(self.client.delete("/api/admin/topics/"+tid,headers=auth_headers(10)).status_code,404)
+        db.init_db()   # a restart does not bring deleted topics back
+        self.assertEqual(names(),[])
+
+    def test_owner_edits_and_deletes_an_ad(self):
+        ad={"topic_id":"first-1","role":"driver","name":"T","phone":"456","type":"now","price":"1000","seats":2,"seat_layout":["front","rear_left"],"contact_phone":"90 111 22 33"}
+        aid=self.client.post("/api/ads",json=ad,headers=auth_headers(2)).json["id"]
+        self.assertEqual(db.get_ad(aid)["contact_phone"],"+998901112233")
+        def edit(uid=2,**kw):
+            old=db.get_ad(aid)
+            body={**ad,"phone":{1:"123",2:"456"}[uid],"before":{"seats":old["seats"],"seat_layout":old["seat_layout"]},**kw}
+            r=self.client.patch("/api/ads/"+aid,json=body,headers=auth_headers(uid))
+            return r.status_code,r.json.get("error")
+        self.assertEqual(edit(1),(404,"not_found"))
+        self.assertEqual(edit(phone="123"),(403,"identity_mismatch"))
+        self.assertEqual(edit(before=None),(400,"invalid_input"))
+        self.assertEqual(edit(topic_id="first-2",price="2000",comment="Yangi",contact_phone=""),(200,None))
+        new=db.get_ad(aid)
+        self.assertEqual([new[k] for k in ("from","to","price","comment","contact_phone","topic_id","name")],["Toshkent","Samarqand","2000","Yangi","456","first-2","T"])
+        seen={"seats":2,"seat_layout":["front","rear_left"]}
+        self.assertIsNotNone(db.create_booking(aid,"123","456","2030-01-01T10:00",1,["front"]))
+        self.assertEqual(edit(before=seen),(409,"seats_changed"))   # the booked seat stays booked
+        self.assertEqual(db.get_ad(aid)["seat_layout"],["rear_left"])
+        notes=lambda:[n["title"] for n in self.client.get("/api/notifications?user_phone=123",headers=auth_headers(1)).json["notifications"]]
+        self.assertEqual(edit(seats=1,seat_layout=["rear_left"],price="3000"),(200,None))
+        self.assertEqual(notes(),["Haydovchi e’lonni o‘zgartirdi"])
+        remove=lambda uid,phone:self.client.delete("/api/ads/"+aid,json={"phone":phone},headers=auth_headers(uid)).status_code
+        self.assertEqual([remove(1,"123"),remove(2,"456"),remove(2,"456")],[403,200,403])
+        self.assertIn("Haydovchi e’lonni o‘chirdi",notes())
+        self.assertIsNone(db.get_ad(aid))
 
     def test_ratings_come_from_finished_rides(self):
         def ride(status="done"):
@@ -388,7 +437,7 @@ class OrderTests(unittest.TestCase):
         self.assertTrue(smart.driver_verified("456"))
         for url in ("analytics","monetization","ops-analytics","reports","accounts","safety"):
             self.assertEqual(self.client.get("/api/admin/"+url,headers=auth_headers(10)).status_code,200,url)
-        for url in ("ads","orders/stats","driver-of-week","daily-deal","drivers/top","drivers/456/profile","drivers/456/reviews","news",
+        for url in ("ads","topics","orders/stats","driver-of-week","daily-deal","drivers/top","drivers/456/profile","drivers/456/reviews","news",
                     "favorites?user_phone=123","notifications?user_phone=123","support/tickets?user_phone=123",
                     "subscriptions/routes?user_phone=123","moderation/score?actor_phone=123","bookings/reminders",
                     "smart/match?from=A&to=B&seats=1&max_price=100"):

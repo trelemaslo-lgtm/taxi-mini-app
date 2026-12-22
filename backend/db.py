@@ -332,7 +332,7 @@ def init_db() -> None:
     """)
 
     # Additive migration: NULL layout preserves count-only legacy ads.
-    for table, column in (("ads", "seat_layout"), ("bookings", "seat_ids"), ("ride_orders", "desired_price"), ("reviews", "order_id")):
+    for table, column in (("ads", "seat_layout"), ("ads", "topic_id"), ("ads", "contact_phone"), ("bookings", "seat_ids"), ("ride_orders", "desired_price"), ("reviews", "order_id")):
         columns = {c[0] for c in cur.execute(f"SELECT * FROM {table} LIMIT 0").description}
         if column not in columns:
             cur.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
@@ -341,10 +341,12 @@ def init_db() -> None:
     import smart
     import social
     import travel
+    import topics
     import bot
     smart.init()
     social.init()
     travel.init()
+    topics.init()
     bot.init()
 
 
@@ -368,9 +370,18 @@ def insert_ad(ad: Dict[str, Any]) -> None:
     ))
     if ad.get("seat_layout") is not None:
         cur.execute("UPDATE ads SET seat_layout=? WHERE id=?", (json.dumps(ad["seat_layout"]), ad["id"]))
+    cur.execute("UPDATE ads SET topic_id=?, contact_phone=? WHERE id=?", (ad.get("topic_id"), ad.get("contact_phone"), ad["id"]))
     conn.commit()
     conn.close()
     ensure_user_stats(ad["phone"])
+
+
+def ad_dict(r) -> Dict[str, Any]:
+    ad = {k: r[k] for k in ("id", "role", "name", "phone", "carBrand", "carNumber", "photo", "type", "price", "seats",
+                            "comment", "lat", "lng", "created_at")}
+    return {**ad, "from": r["from_place"], "to": r["to_place"], "topic_id": r["topic_id"] or "",
+            "contact_phone": r["contact_phone"] or r["phone"],
+            "seat_layout": json.loads(r["seat_layout"]) if r["seat_layout"] is not None else None}
 
 
 def list_ads() -> List[Dict[str, Any]]:
@@ -384,28 +395,7 @@ def list_ads() -> List[Dict[str, Any]]:
     """, (now_ts() - AD_TTL_SECONDS,)).fetchall()
     conn.close()
 
-    out = []
-    for r in rows:
-        out.append({
-            "id": r["id"],
-            "role": r["role"],
-            "name": r["name"],
-            "phone": r["phone"],
-            "carBrand": r["carBrand"],
-            "carNumber": r["carNumber"],
-            "photo": r["photo"],
-            "from": r["from_place"],
-            "to": r["to_place"],
-            "type": r["type"],
-            "price": r["price"],
-            "seats": r["seats"],
-            "seat_layout": json.loads(r["seat_layout"]) if r["seat_layout"] is not None else None,
-            "comment": r["comment"],
-            "lat": r["lat"],
-            "lng": r["lng"],
-            "created_at": r["created_at"]
-        })
-    return out
+    return [ad_dict(r) for r in rows]
 
 
 def get_ad(ad_id: str) -> Optional[Dict[str, Any]]:
@@ -417,27 +407,7 @@ def get_ad(ad_id: str) -> Optional[Dict[str, Any]]:
       WHERE a.id=? AND h.ad_id IS NULL AND a.created_at > ?
     """, (ad_id, now_ts() - AD_TTL_SECONDS)).fetchone()
     conn.close()
-    if not row:
-        return None
-    return {
-        "id": row["id"],
-        "role": row["role"],
-        "name": row["name"],
-        "phone": row["phone"],
-        "carBrand": row["carBrand"],
-        "carNumber": row["carNumber"],
-        "photo": row["photo"],
-        "from": row["from_place"],
-        "to": row["to_place"],
-        "type": row["type"],
-        "price": row["price"],
-        "seats": row["seats"],
-        "seat_layout": json.loads(row["seat_layout"]) if row["seat_layout"] is not None else None,
-        "comment": row["comment"],
-        "lat": row["lat"],
-        "lng": row["lng"],
-        "created_at": row["created_at"]
-    }
+    return ad_dict(row) if row else None
 
 
 def update_seats(ad_id: str, seats: int) -> bool:
@@ -450,23 +420,45 @@ def update_seats(ad_id: str, seats: int) -> bool:
     return ok
 
 
-def delete_ad(ad_id: str, phone: str) -> bool:
-    conn = get_conn()
-    cur = conn.cursor()
-    # owner check
-    row = cur.execute("SELECT phone FROM ads WHERE id=?", (ad_id,)).fetchone()
-    if not row:
-        conn.close()
-        return False
-    if row["phone"] != phone:
-        conn.close()
-        return False
+def tell_booked(conn, ad, title: str) -> None:
+    import smart
+    for r in conn.execute("SELECT DISTINCT client_phone FROM bookings WHERE ad_id=? AND status='pending'", (ad["id"],)).fetchall():
+        smart.notify(conn, r["client_phone"], title,
+                     smart.route_text(ad["from_place"], ad["to_place"]) + ". Siz bron qilgan e’lon. Haydovchi bilan bog‘laning.")
 
-    cur.execute("DELETE FROM ads WHERE id=?", (ad_id,))
-    conn.commit()
-    ok = cur.rowcount > 0
-    conn.close()
-    return ok
+
+def update_ad(ad_id: str, phone: str, ad: Dict[str, Any], before: Dict[str, Any]) -> str:
+    """Changes the owner's ad. Returns what went wrong, or "".
+
+    `before` is the free seats the owner saw: a booking made meanwhile must not be overwritten.
+    """
+    with get_conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("""SELECT * FROM ads WHERE id=? AND phone=? AND created_at > ?
+            AND NOT EXISTS (SELECT 1 FROM hidden_ads WHERE ad_id=ads.id)""", (ad_id, phone, now_ts() - AD_TTL_SECONDS)).fetchone()
+        if not row:
+            return "not_found"
+        old = ad_dict(row)
+        if (before.get("seats"), before.get("seat_layout")) != (old["seats"], old["seat_layout"]):
+            return "seats_changed"
+        conn.execute("""UPDATE ads SET from_place=?,to_place=?,type=?,price=?,seats=?,seat_layout=?,comment=?,topic_id=?,contact_phone=?
+            WHERE id=?""", (ad["from"], ad["to"], ad["type"], ad["price"], ad["seats"],
+                            json.dumps(ad["seat_layout"]) if ad["seat_layout"] is not None else None,
+                            ad["comment"], ad["topic_id"], ad["contact_phone"], ad_id))
+        if any(ad[k] != old[k] for k in ("from", "to", "type", "price")):
+            tell_booked(conn, row, "Haydovchi e’lonni o‘zgartirdi")
+    return ""
+
+
+def delete_ad(ad_id: str, phone: str) -> bool:
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM ads WHERE id=? AND phone=?", (ad_id, phone)).fetchone()
+        if not row:
+            return False
+        conn.execute("DELETE FROM ads WHERE id=?", (ad_id,))
+        if row["created_at"] > now_ts() - AD_TTL_SECONDS:
+            tell_booked(conn, row, "Haydovchi e’lonni o‘chirdi")
+    return True
 
 
 # ---------------- Likes/Points ----------------
