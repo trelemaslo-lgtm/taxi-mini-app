@@ -188,14 +188,28 @@ def deliver(chat_ids, text, screen=""):
         _telegram.submit(_send,chat_id,text,screen)
 
 
-def _send(chat_id, text, screen=""):
-    url=f"https://api.telegram.org/bot{os.environ.get('TELEGRAM_BOT_TOKEN','').strip()}/sendMessage"
+def telegram_url(method):
+    return f"https://api.telegram.org/bot{os.environ.get('TELEGRAM_BOT_TOKEN','').strip()}/{method}"
+
+
+def app_button(screen=""):
     app_url=os.environ.get("FRONTEND_URL","https://taxi-frontend-j5s5.onrender.com/")+(f"?open={screen}" if screen else "")
-    message={"chat_id":chat_id,"text":text,"link_preview_options":{"is_disabled":True},
-             "reply_markup":{"inline_keyboard":[[{"text":"Ilovani ochish","web_app":{"url":app_url}}]]}}
+    return {"text":"Ilovani ochish","web_app":{"url":app_url}}
+
+
+def telegram_later(method, data):
+    _telegram.submit(_call,method,data)
+
+
+def _send(chat_id, text, screen=""):
+    _call("sendMessage",{"chat_id":chat_id,"text":text,"link_preview_options":{"is_disabled":True},
+                         "reply_markup":{"inline_keyboard":[[app_button(screen)]]}})
+
+
+def _call(method, message):
     for _ in range(2):
         try:
-            r=requests.post(url,json=message,timeout=10)
+            r=requests.post(telegram_url(method),json=message,timeout=10)
             if r.status_code==429:   # Telegram asks to slow down
                 time.sleep(min(int(r.json()["parameters"]["retry_after"]),30))
                 continue
@@ -212,13 +226,13 @@ def set_notify(tg, driver, enabled):
             DO UPDATE SET driver=excluded.driver,enabled=excluded.enabled""",(tg,int(driver),int(enabled)))
 
 
-def notify(conn, phone, title, body):
+def notify(conn, phone, title, body, screen=""):
     if phone:
         conn.execute("INSERT INTO notifications(id,user_phone,title,body,read,created_at) VALUES(?,?,?,?,0,?)",
                      (uuid.uuid4().hex,phone,title,body,db.now_ts()))
         deliver([r["telegram_id"] for r in conn.execute("""SELECT a.telegram_id FROM account_bindings a
             LEFT JOIN telegram_notify n ON n.telegram_id=a.telegram_id
-            WHERE a.phone=? AND COALESCE(n.enabled,1)=1""",(phone,))],f"{title}\n{body}")
+            WHERE a.phone=? AND COALESCE(n.enabled,1)=1""",(phone,))],f"{title}\n{body}",screen)
 
 
 def plain_text(value, limit):
@@ -239,8 +253,8 @@ def money_text(value):
     return f"{int(value):,} so‘m".replace(",","\u00a0")
 
 
-def announce_order(order):
-    """Tell every free driver about a new request; one passenger can't use this to flood them."""
+def announce_order(order, parcel=""):
+    """Tell every free driver about a new request (or a parcel, described in a few words); one passenger can't use this to flood them."""
     with db.get_conn() as conn:
         recent=conn.execute("SELECT COUNT(*) c FROM ride_orders WHERE client_phone=? AND created_at>?",
                             (order["client_phone"],db.now_ts()-600)).fetchone()["c"]
@@ -250,9 +264,10 @@ def announce_order(order):
             LEFT JOIN driver_profiles d ON d.phone=a.phone
             WHERE n.driver=1 AND n.enabled=1 AND a.driver_allowed=1 AND a.phone<>?
             AND COALESCE(d.available,1)=1""",(order["client_phone"],))]
-    details=[time_text(order["ride_time"]),f"{order['people_count']} kishi"]
+    details=[time_text(order["ride_time"]),parcel or f"{order['people_count']} kishi"]
     if order["desired_price"]:details.append(money_text(order["desired_price"]))
-    deliver(drivers,f"Yangi buyurtma\n{route_text(order['from'],order['to'])}\n"+" · ".join(filter(None,details)))
+    text=("Yangi posilka" if parcel else "Yangi buyurtma")+f"\n{route_text(order['from'],order['to'])}\n"+" · ".join(filter(None,details))
+    deliver(drivers,text,"parcels" if parcel else "")
 
 
 def location(order_id, phone, data):

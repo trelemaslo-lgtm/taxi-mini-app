@@ -340,8 +340,12 @@ def init_db() -> None:
     conn.close()
     import smart
     import social
+    import travel
+    import bot
     smart.init()
     social.init()
+    travel.init()
+    bot.init()
 
 
 # ---------------- ADS ----------------
@@ -893,13 +897,16 @@ def change_order(order_id, where, args, updates, values, event, actor, payload="
                 other=after["client_phone"] if actor!=after["client_phone"] else (after["driver_phone"] or before["driver_phone"])
                 titles={"offered":"Narx taklifi","accepted":"Safar tasdiqlandi","offer_declined":"Taklif rad etildi","done":"Safar yakunlandi","canceled":"Safar bekor qilindi"}
                 route=smart.route_text(before["from_place"],before["to_place"])
+                kind=conn.execute("SELECT kind FROM smart_rides WHERE order_id=?", (order_id,)).fetchone()
+                parcel=bool(kind) and kind["kind"]=="delivery"
+                section="Posilka" if parcel else "Safarlarim"
                 if event=="offered":
-                    text=f"{route}: {smart.money_text(after['offer_price'])}. Safarlarim bo‘limida qabul qiling yoki rad eting."
+                    text=f"{route}: {smart.money_text(after['offer_price'])}. {section} bo‘limida qabul qiling yoki rad eting."
                 elif event=="done":
-                    text=f"{route}. Safarlarim bo‘limida safarga baho bering."
+                    text=f"{route}. {section} bo‘limida baho bering."
                 else:
-                    text=f"{route}. Safarlarim bo‘limini tekshiring."
-                smart.notify(conn,other,titles[event],text)
+                    text=f"{route}. {section} bo‘limini tekshiring."
+                smart.notify(conn,other,titles[event],text,"parcels" if parcel else "")
             if event in ("done","canceled"):
                 conn.execute("DELETE FROM ride_locations WHERE order_id=?", (order_id,))
     finally:

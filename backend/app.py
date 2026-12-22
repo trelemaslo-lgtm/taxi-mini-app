@@ -11,6 +11,9 @@ from flask_cors import CORS
 import db
 import smart
 import social
+import travel
+import bot
+import logging
 import math
 
 app = Flask(__name__)
@@ -120,8 +123,9 @@ BOUND_READS = {"api_ads_list","api_ads_get","api_driver_of_week","api_daily_deal
     "api_payment_providers","api_maps_deeplink","api_ads_view","api_ads_like",
     "api_promo_apply","api_ws_ticket","api_account_notify","api_smart_ride","api_smart_location",
     "api_smart_alert","api_smart_match","api_mark_notifications","api_smart_pin_reset",
-    "api_chat_send","api_chat_messages","api_chat_threads","api_account_profile","api_public_profile"}
-DRIVER_ACTIONS={"api_orders_respond","api_orders_status","api_driver_availability","api_driver_calendar","api_smart_location"}
+    "api_chat_send","api_chat_messages","api_chat_threads","api_account_profile","api_public_profile",
+    "api_parcels_create","api_parcels_list","api_schedules_list","api_schedules_create","api_schedules_delete"}
+DRIVER_ACTIONS={"api_orders_respond","api_orders_status","api_driver_availability","api_driver_calendar","api_smart_location","api_schedules_create"}
 
 
 @app.before_request
@@ -129,7 +133,7 @@ def require_bound_identity():
     if request.method=="OPTIONS" or not request.path.startswith("/api/"):
         return
     ep=request.endpoint
-    if ep in ("health","api_auth_telegram","api_ws_verify"):
+    if ep in ("health","api_auth_telegram","api_ws_verify","api_bot_webhook"):
         return
     if getattr(g,"admin",False):
         return
@@ -602,6 +606,10 @@ def api_orders_create():
 def api_orders_list():
     phone = str(request.args.get("phone", "")).strip()
     role = str(request.args.get("role", "")).strip()
+    return jsonify(orders_for(phone, role))
+
+
+def orders_for(phone, role):
     rows=db.list_orders(phone=phone, role=role)
     # Open requests must not expose a passenger's phone or private note.
     with db.get_conn() as conn:
@@ -615,7 +623,68 @@ def api_orders_list():
             row["client_phone"]=""
             row["client_name"]=""
             row["note"]=""
-    return jsonify(rows)
+    return rows
+
+
+# ---------------- PARCELS AND TIMETABLE ----------------
+@app.post("/api/parcels")
+def api_parcels_create():
+    return jsonify(ok=True,order=travel.create_parcel(g.account,request.get_json(force=True) or {}))
+
+
+@app.get("/api/parcels")
+def api_parcels_list():
+    driver=request.args.get("role")=="driver" and bool(g.account["driver_allowed"])
+    phone=g.account["phone"]
+    rows=orders_for(phone,"client")+(orders_for(phone,"driver") if driver else [])   # a driver may send parcels too
+    rows=sorted((o for o in rows if o["service_kind"]=="delivery"),key=lambda o:o["created_at"],reverse=True)
+    return jsonify(ok=True,parcels=travel.add_parcels(rows[:30]))
+
+
+@app.get("/api/schedules")
+def api_schedules_list():
+    return jsonify(ok=True,schedules=travel.schedules())
+
+
+@app.post("/api/schedules")
+def api_schedules_create():
+    if not travel.add_schedule(g.account["phone"],request.get_json(force=True) or {}):
+        return jsonify(ok=False,error="too_many"),409
+    return jsonify(ok=True)
+
+
+@app.delete("/api/schedules/<schedule_id>")
+def api_schedules_delete(schedule_id):
+    ok=travel.delete_schedule(schedule_id,g.account["phone"])
+    return jsonify(ok=ok),200 if ok else 404
+
+
+# ---------------- BOT ----------------
+def bot_url():
+    return os.environ.get("RENDER_EXTERNAL_URL","https://taxi-mini-app.onrender.com").rstrip("/")+"/api/bot/webhook"
+
+
+@app.post("/api/bot/webhook")
+def api_bot_webhook():
+    """Messages people write to the bot. Only Telegram knows the secret set together with the address."""
+    if not os.environ.get("TELEGRAM_BOT_TOKEN","").strip() or not hmac.compare_digest(
+            request.headers.get("X-Telegram-Bot-Api-Secret-Token","").encode(),bot.secret().encode()):
+        return jsonify(ok=False,error="forbidden"),403
+    try:
+        return jsonify(bot.on_update(request.get_json(force=True)) or {})
+    except Exception:
+        logging.exception("Bot update failed")
+        return jsonify({})   # an error status would make Telegram send the same message again and again
+
+
+@app.route("/api/admin/bot",methods=["GET","POST"])
+def api_admin_bot():
+    try:
+        if request.method=="POST":
+            bot.switch(bot_url(),(request.get_json(force=True) or {}).get("enabled") is True)
+        return jsonify(ok=True,**bot.status(bot_url()))
+    except RuntimeError as e:
+        return jsonify(ok=False,error=str(e)),502
 
 
 @app.get("/api/orders/stats")

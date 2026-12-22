@@ -5,6 +5,8 @@ from unittest.mock import patch
 import db
 import smart
 import social
+import bot
+from datetime import datetime
 from test_auth_helpers import empty_database, headers as auth_headers, signed_contact
 
 
@@ -329,7 +331,7 @@ class OrderTests(unittest.TestCase):
     def test_telegram_messages(self):
         sent=[]
         prefs=lambda uid,**kw:self.client.post("/api/account/notify",json=kw,headers=auth_headers(uid)).status_code
-        with patch.object(smart,"deliver",lambda chats,text:sent.extend((c,text) for c in chats)):
+        with patch.object(smart,"deliver",lambda chats,text,screen="":sent.extend((c,text) for c in chats)):
             def got():
                 rows=[(c,t.split("\n")[0]) for c,t in sent];sent.clear();return rows
             self.submit(2)
@@ -436,3 +438,113 @@ class OrderTests(unittest.TestCase):
             self.assertEqual(social.people(["456"])["456"]["photo"],"")
         self.assertEqual(self.client.get("/api/profiles/999",headers=auth_headers(1)).status_code,404)
         self.assertEqual(self.client.get("/api/profiles/456").status_code,401)
+
+    def test_bot_understands_requests(self):
+        now=datetime(2026,12,22,10,0,tzinfo=bot.UZT)   # Tuesday
+        def read(text):
+            d=bot.parse(text,now)
+            for k in ("at","day"):
+                if k in d:d[k]=d[k].isoformat()
+            at=bot.when(d,now)
+            return d.get("from"),d.get("to"),at and at.strftime("%d %H:%M"),d.get("people"),d.get("price")
+        for text,want in {
+            "Samarqandga 2 kishi, soat 8 da":(None,"Samarqand","22 20:00",2,None),
+            "Ingichkadan Samarqandga ertaga soat 8 da 2 kishi 50 ming":("Ingichka","Samarqand","23 08:00",2,50000),
+            "Ингичкадан Самарқандга эртага соат 9:30 да икки киши":("Ingichka","Samarqand","23 09:30",2,None),
+            "Salom, menga taksi kerak Kattaqo‘rg‘ondan Toshkentga ertalab 7 da uch kishi 120 000 so‘m":("Kattaqo‘rg‘on","Toshkent","23 07:00",3,120000),
+            "Yangi hayotdan Buxoroga hozir":("Yangi Hayot","Buxoro","22 10:15",None,None),
+            "Ingichka - Samarqand 14:30 4 ta":("Ingichka","Samarqand","22 14:30",4,None),
+            "Chiroqqa ingichkadan 25-dekabr kuni soat 3 da":("Ingichka","Chiroq","25 15:00",None,None),
+            "Jumadan Navoiyga juma kuni 8 yarimda":("Juma","Navoiy","25 08:30",None,None),
+            "Samarqandga 2 soatdan keyin":(None,"Samarqand","22 12:00",None,None),
+            "Samarqandga kechqurun soat 7 da":(None,"Samarqand","22 19:00",None,None),
+            "Samarqanddan Ingichkaga 26.12 soat 18.00 da 1 kishi":("Samarqand","Ingichka","26 18:00",1,None),
+            "rahmat":(None,None,None,None,None)}.items():
+            with self.subTest(text=text):self.assertEqual(read(text),want)
+
+    def bot(self,update,secret=None):
+        return self.client.post("/api/bot/webhook",json=update,headers={"X-Telegram-Bot-Api-Secret-Token":bot.secret() if secret is None else secret})
+
+    def say(self,text,uid=1,chat="private"):
+        return self.bot({"message":{"chat":{"id":uid,"type":chat},"from":{"id":uid},"text":text}}).json
+
+    def press(self,data,uid=1):
+        return self.bot({"callback_query":{"id":"q","data":data,"from":{"id":uid},"message":{"chat":{"id":uid},"message_id":5}}}).json
+
+    def test_bot_order_needs_confirmation(self):
+        self.assertEqual(self.bot({},"wrong").status_code,403)
+        self.assertEqual(self.say("Samarqandga",chat="group"),{})
+        self.assertIn("raqamingizni ulashing",self.say("Samarqandga",uid=50)["text"])
+        self.assertIn("Masalan",self.say("/start")["text"])
+        self.assertEqual(self.say("Samarqandga 2 kishi")["text"],"Qayerdan ketasiz?")
+        self.assertIn("Soat nechada",self.say("Ingichka")["text"])
+        old=self.say("ertaga 8")   # not a time on its own
+        first=self.say("ertaga soat 8 da")
+        self.assertIn("Ingichka → Samarqand",first["text"]);self.assertIn("ertaga, 08:00",first["text"]);self.assertIn("2 kishi",first["text"])
+        changed=self.say("ertaga soat 9 da, 60 ming")
+        self.assertIn("ertaga, 09:00",changed["text"])
+        ok=changed["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
+        self.assertEqual(db.list_orders(phone="123",role="client"),[])
+        self.assertIn("eskirgan",self.press(first["reply_markup"]["inline_keyboard"][0][0]["callback_data"])["text"])
+        self.assertIn("eskirgan",self.press(ok,uid=2)["text"])   # somebody else's button
+        with patch.object(smart,"announce_order") as announce:
+            self.assertIn("Buyurtma yuborildi",self.press(ok)["text"])
+            self.assertIn("eskirgan",self.press(ok)["text"])   # pressed twice
+            self.assertEqual(announce.call_count,1)
+        order,=db.list_orders(phone="123",role="client")
+        self.assertEqual((order["from"],order["to"],order["people_count"],order["desired_price"],order["ride_time"][-5:]),("Ingichka","Samarqand",2,"60000","09:00"))
+        self.assertIn("Posilka",self.say("posilka bor")["text"])
+        self.assertEqual(self.bot({"message":{"chat":{"type":"private"},"from":{"id":1},"text":"x"}}).status_code,200)
+
+    def test_bot_switch_is_for_admins(self):
+        self.assertEqual(self.client.post("/api/admin/bot",json={"enabled":True},headers=auth_headers(1)).status_code,403)
+        calls=[]
+        def telegram(method,data=None):
+            calls.append((method,data));return {"getMe":{"username":"x"},"getWebhookInfo":{"url":"https://other.example"}}.get(method,True)
+        with patch.object(bot,"telegram",telegram):
+            self.assertTrue(self.client.get("/api/admin/bot",headers=auth_headers(10)).json["other"])
+            self.client.post("/api/admin/bot",json={"enabled":False},headers=auth_headers(10))
+            self.assertNotIn("deleteWebhook",[c[0] for c in calls])   # another program's webhook stays
+            self.client.post("/api/admin/bot",json={"enabled":True},headers=auth_headers(10))
+        self.assertTrue(dict(calls)["setWebhook"]["url"].endswith("/api/bot/webhook"))
+
+    def test_parcels(self):
+        good={"from":"Ingichka","to":"Samarqand","ride_time":"2030-01-01T10:00","size":"small","item":"Hujjat","recipient_name":"Vali",
+              "recipient_phone":"+998901112233","consent":True,"price":"20000","photo":"data:image/jpeg;base64,AAAA","note":"maxfiy"}
+        def send(**change):return self.client.post("/api/parcels",json={**good,**change},headers=auth_headers(1))
+        for bad in ({"size":"x"},{"item":""},{"recipient_phone":"1"},{"consent":False},{"price":"-1"},{"photo":"https://x.uz/a.jpg"},{"to":"ingichka"},{"ride_time":"x"}):
+            with self.subTest(bad=bad):self.assertEqual(send(**bad).status_code,400)
+        smart.set_notify("2",True,True)
+        with patch.object(smart,"deliver") as deliver:order=send().json["order"]["id"]
+        self.assertEqual((deliver.call_args.args[0],deliver.call_args.args[2]),(["2"],"parcels"))
+        self.assertIn("Yangi posilka",deliver.call_args.args[1]);self.assertNotIn("Vali",deliver.call_args.args[1])
+        r=self.client.get("/api/parcels?role=driver",headers=auth_headers(2));item,=r.json["parcels"]
+        self.assertEqual((item["parcel"]["item"],item["parcel"]["photo"],item["client_phone"]),("Hujjat",good["photo"],""))
+        for private in ("Vali","998901112233","maxfiy"):self.assertNotIn(private,r.get_data(as_text=True))
+        self.assertEqual(self.client.get("/api/parcels",headers=auth_headers(3)).json["parcels"],[])
+        own=self.client.post("/api/parcels",json=good,headers=auth_headers(2)).json["order"]["id"]   # a driver sends one too
+        rows=self.client.get("/api/parcels?role=driver",headers=auth_headers(2)).json["parcels"]
+        self.assertEqual({o["id"]:o["client_phone"] for o in rows},{own:"456",order:""})
+        self.assertIsNone(smart.ride_data(order,"456"))
+        with patch.object(smart,"deliver") as deliver:
+            self.assertEqual(self.post(f"/api/orders/{order}/respond",{"driver_phone":"456","action":"accept","offer_price":"25000"}).status_code,200)
+        self.assertIn("Posilka bo‘limida",deliver.call_args.args[1])
+        self.post(f"/api/orders/{order}/offer",{"client_phone":"123","accept":True})
+        self.assertIn("Vali, +998901112233",smart.ride_data(order,"456")["details"])
+
+    def test_timetable(self):
+        good={"from":"Ingichka","to":"Samarqand","depart":"07:30","days":[5,1,1],"price":25000,"seats":4}
+        def add(uid=2,**change):return self.client.post("/api/schedules",json={**good,**change},headers=auth_headers(uid)).status_code
+        for bad in ({"depart":"25:00"},{"days":[]},{"days":[8]},{"price":0},{"seats":9},{"from":""}):
+            with self.subTest(bad=bad):self.assertEqual(add(**bad),400)
+        self.assertEqual([add(depart="09:00"),add()],[200,200])
+        rows=self.client.get("/api/schedules",headers=auth_headers(1)).json["schedules"]
+        self.assertEqual([(r["depart"],r["days"]) for r in rows],[("07:30",[1,5]),("09:00",[1,5])])
+        url="/api/schedules/"+rows[0]["id"]
+        self.assertEqual(self.client.delete(url,headers=auth_headers(1)).status_code,404)   # not the owner
+        self.assertEqual(self.client.delete(url,headers=auth_headers(2)).status_code,200)
+        for _ in range(9):add()
+        self.assertEqual(add(),409)
+        with db.get_conn() as conn:conn.execute("UPDATE account_bindings SET driver_allowed=0 WHERE phone='456'")
+        self.assertEqual(add(),403)
+        self.assertEqual(self.client.get("/api/schedules",headers=auth_headers(1)).json["schedules"],[])
