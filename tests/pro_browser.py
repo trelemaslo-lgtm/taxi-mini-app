@@ -50,7 +50,7 @@ with tempfile.TemporaryDirectory() as folder:
             uid=1 if phone=="123" else 2
             init=signed_data(uid)
             p.add_init_script("window.WebSocket=class{static OPEN=1;readyState=3;send(){}close(){}}")   # nobody is online
-            p.add_init_script(f"window.Telegram={{WebApp:{{initData:{json.dumps(init)},initDataUnsafe:{{user:{{id:{uid}}}}},ready:()=>{{}},expand:()=>{{}},openLink:(u,o)=>{{window.opened=u}},requestWriteAccess:cb=>{{window.writeAsked=(window.writeAsked||0)+1;cb(true)}}}}}};localStorage.role='{role}';localStorage.profile=JSON.stringify({{name:'Test {role}',role:'{role}',phone:'{phone}',telegram_id:'{uid}'}});localStorage.sfx='0'")
+            p.add_init_script(f"window.Telegram={{WebApp:{{initData:{json.dumps(init)},initDataUnsafe:{{user:{{id:{uid}}}}},ready:()=>{{}},expand:()=>{{}},openLink:(u,o)=>{{window.opened=u}},requestWriteAccess:cb=>{{window.writeAsked=(window.writeAsked||0)+1;cb(true)}}}}}};localStorage.role='{role}';localStorage.profile=JSON.stringify({{name:'Test {role}',role:'{role}',phone:'{phone}',telegram_id:'{uid}'}});localStorage.sfx='0';localStorage.introSeen='1'")
             p.goto("https://test.local/")
             p.wait_for_timeout(1000)
             return p
@@ -64,8 +64,12 @@ with tempfile.TemporaryDirectory() as folder:
         unconfigured.click("#screen-auth button[onclick='startAuthenticatedApp()']")
         unconfigured.wait_for_selector("#navCreate",state="visible",timeout=5000)
         unconfigured.close()
+        def shot(p,name):
+            if os.environ.get("SHOTS"): p.wait_for_timeout(700); p.screenshot(path=os.path.join(os.environ["SHOTS"],name+("_pg" if os.environ.get("TEST_DATABASE_URL") else "")+".png"))
         driver=page("driver","456")
         passenger=page("client","123")
+        assert driver.locator("#tabClients.active").count()==1 and passenger.locator("#tabDrivers.active").count()==1
+        assert passenger.locator("#driverHome").is_hidden()
         # Telegram is asked for permission once, and the server knows who works as a driver.
         with db.get_conn() as conn:
             assert {tuple(r) for r in conn.execute("SELECT * FROM telegram_notify")}=={("1",0,1),("2",1,1)}
@@ -90,6 +94,7 @@ with tempfile.TemporaryDirectory() as folder:
         passenger.click("#sendBooking")
         passenger.wait_for_timeout(500)
         assert db.get_ad(ad["id"])["seat_layout"]==["rear_left"]
+        assert "Bugun, " in passenger.inner_text("#bookingsList") or "Ertaga, " in passenger.inner_text("#bookingsList")
         assert db.list_bookings()[0]["seat_ids"]==["front"]
         passenger.evaluate("openSheet('placesSheet')")
         passenger.fill("#savedHome","Ingichka")
@@ -106,6 +111,10 @@ with tempfile.TemporaryDirectory() as folder:
         order=db.list_orders(phone="123",role="client")[0]
         assert order["desired_price"]=="24000"
         driver.evaluate("showActivity('ordersList',true)")
+        # The driver's home shows the new order above the ads.
+        driver.locator("#homeOrders .home-row",has_text="Ingichka → Samarqand").wait_for()
+        driver.evaluate("scrollTo(0,0)")
+        shot(driver,"home_driver")
         driver.fill("#offer-"+order["id"],"25000")
         driver.click("#ordersList button[onclick*='respondOrder'][onclick*='accept']")
         driver.wait_for_timeout(300)
@@ -116,6 +125,9 @@ with tempfile.TemporaryDirectory() as folder:
         assert db.get_order(order["id"])["status"]=="accepted"
         driver.evaluate("loadOrders()")
         passenger.evaluate("loadOrders()")
+        assert passenger.locator("#ordersList .steps .now").inner_text()=="Tasdiq" and passenger.locator("#ordersList .steps .past").count()==2
+        passenger.evaluate("document.querySelector('.steps').scrollIntoView({block:'center'})")
+        shot(passenger,"steps")
         passenger.click("#ordersList .smart-hub")
         passenger.locator(".ride-pin").wait_for()
         pin=passenger.inner_text(".ride-pin")
@@ -159,9 +171,39 @@ with tempfile.TemporaryDirectory() as folder:
         assert "Toza mashina · 1" in passenger.text_content("#detailBody")
         passenger.keyboard.press("Escape")
         # The passenger writes while the driver is not in the app; the driver finds the message later.
-        def shot(p,name):
-            if os.environ.get("SHOTS"): p.wait_for_timeout(700); p.screenshot(path=os.path.join(os.environ["SHOTS"],name+("_pg" if os.environ.get("TEST_DATABASE_URL") else "")+".png"))
         shot(passenger,"home")
+        # Rare actions live behind the three dots.
+        passenger.click("#cards .action.more")
+        assert passenger.locator("#cardMenu button").count()==6
+        shot(passenger,"card_menu")
+        passenger.locator("#cardMenu button",has_text="xaritada").click()
+        assert "origin=Ingichka" in passenger.evaluate("opened")
+        assert passenger.locator(".sheet-wrap.open").count()==0
+        passenger.locator("#homeTiles .quick",has_text="Yana").click()
+        shot(passenger,"more")
+        passenger.locator("#moreTiles .quick",has_text="Narx radari").click()
+        passenger.locator("#radarSheet.open").wait_for()
+        passenger.keyboard.press("Escape")
+        # Places are picked with one tap each; recent ones come first.
+        passenger.click(".where")
+        passenger.fill("#matchFrom","")
+        passenger.fill("#matchTo","")
+        passenger.focus("#matchFrom")
+        shot(passenger,"where")
+        passenger.locator("#matchSheet .place-row .chip",has_text="Ingichka").click()
+        passenger.locator("#matchSheet .place-row .chip",has_text="Samarqand").click()
+        assert passenger.input_value("#matchFrom")=="Ingichka" and passenger.input_value("#matchTo")=="Samarqand"
+        passenger.click("#matchSheet button[onclick='orderFromMatch()']")
+        assert passenger.input_value("#ord-to")=="Samarqand"
+        passenger.keyboard.press("Escape")
+        # Ads without coordinates are placed by town, also when the name has a typo.
+        assert passenger.evaluate("adPosition({from:'Samarkand'})[1]")==66.976 and passenger.evaluate("adPosition({from:'Noma’lum joy'})") is None
+        assert passenger.evaluate("adPosition({from:'Ingichka',lat:39.7,lng:66})")==[39.7,66]
+        passenger.click("#navMap")   # the map library can't be reached here
+        passenger.locator("#mapCards",has_text="Xarita yuklanmadi").wait_for()
+        assert passenger.locator("#mapCards button",has_text="Qayta urinish").count()==1
+        passenger.click("#navHome")
+        assert passenger.evaluate("friendlyTime('2020-03-05T09:18')")=="5-mart 2020, 09:18"
         passenger.click("#cards .action.msg")
         passenger.locator("#chatRoom .empty").wait_for()
         passenger.fill("#chatInput","Salom, <b>joy</b> bormi?")
@@ -252,7 +294,7 @@ with tempfile.TemporaryDirectory() as folder:
         shot(driver,"schedule_form")
         driver.click("#saveSchedule")
         driver.locator("#scheduleList .table-row [aria-label='Qatnovni o‘chirish']").wait_for()
-        passenger.click(".pro-tile[onclick='openSchedule()']")
+        passenger.locator("#homeTiles .quick",has_text="Jadval").click()
         passenger.locator("#scheduleList .table-row",has_text="07:30").wait_for()
         passenger.click("#scheduleDays button:nth-child(2)")
         passenger.fill("#scheduleSearch","samarq")
@@ -314,13 +356,13 @@ with tempfile.TemporaryDirectory() as folder:
         passenger.keyboard.press("Escape")
         for width in (320,375,390,430,768):
             passenger.set_viewport_size({"width":width,"height":750})
-            for sheet in ("createAdSheet","radarSheet","placesSheet","createOrderSheet","bookingSheet","matchSheet","smartRideSheet","callSheet","parcelSheet","scheduleSheet"):
+            for sheet in ("createAdSheet","radarSheet","placesSheet","createOrderSheet","bookingSheet","matchSheet","smartRideSheet","callSheet","parcelSheet","scheduleSheet","moreSheet","cardMenuSheet","introSheet"):
                 passenger.evaluate("id=>openSheet(id)",sheet)
                 passenger.wait_for_timeout(400)
                 assert passenger.evaluate("document.documentElement.scrollWidth") == width
                 assert passenger.evaluate("()=>{const e=document.querySelector('.open .sheet-body');return e.scrollWidth<=e.clientWidth+1}"), (width,sheet)
             passenger.keyboard.press("Escape")
-            for screen in ("openSchedule()","openParcels()"):
+            for screen in ("openSchedule()","openParcels()","nav('map')","nav('home')"):
                 passenger.evaluate(screen);passenger.wait_for_timeout(300)
                 assert passenger.evaluate("document.documentElement.scrollWidth")==width,(width,screen)
         # A new passenger signs in by sharing the Telegram contact, with no admin involved.
@@ -339,6 +381,17 @@ with tempfile.TemporaryDirectory() as folder:
         fresh.click("#screen-role button[onclick*='client']")
         fresh.click("#screen-profile button[onclick='saveProfile()']")
         fresh.locator("#screen-home.active").wait_for()
+        # The guide opens by itself once, on the first visit.
+        fresh.locator("#introSheet.open").wait_for()
+        shot(fresh,"intro")
+        for _ in range(2):
+            fresh.click("#introNext")
+            fresh.wait_for_timeout(700)
+        shot(fresh,"intro3")
+        assert fresh.inner_text("#introNext")=="Boshlash"
+        fresh.click("#introNext")
+        fresh.evaluate("nav('home')")
+        assert fresh.locator(".sheet-wrap.open").count()==0
         # A passenger's own ad is visible right after publishing.
         fresh.click("#navCreate")
         assert fresh.text_content("#adSeatsLabel")=="Necha kishi"
