@@ -37,7 +37,8 @@ with tempfile.TemporaryDirectory() as folder:
             response = client.open(u.path + ("?"+u.query if u.query else ""), method=r.request.method,
                                    data=r.request.post_data, content_type="application/json",headers={"X-Telegram-Init-Data":r.request.headers.get("x-telegram-init-data","")})
             return r.fulfill(status=response.status_code, body=response.get_data(),
-                             headers={"content-type":"application/json","access-control-allow-origin":"*"})
+                             headers={"content-type":response.content_type,"access-control-allow-origin":"*"})
+        if os.environ.get("SHOTS") and "fluent-emoji" in u.path: return r.continue_()   # the 3D emoji, for looking at
         return r.abort()
 
     with sync_playwright() as pw:
@@ -367,10 +368,15 @@ with tempfile.TemporaryDirectory() as folder:
         parcel.locator("button.parcel-photo").wait_for()
         assert "Vali" not in parcel.inner_text() and "O‘rta" in parcel.inner_text()
         shot(driver,"parcels")
-        parcel.locator("input[id^=offer]").fill("25000")
-        parcel.locator("button[onclick*=accept]").click()
+        # Someone with the passenger role on sees it too, and can offer a price or take it as it is.
+        driver.evaluate("const p=getProfile();p.role='client';localStorage.profile=JSON.stringify(p);loadParcels()")
+        parcel.locator("input[id^=offer]").fill("25 000")
+        assert "20 000" in parcel.locator(".take-parcel").inner_text() and passenger.locator("#parcelList .take-parcel").count()==0
+        parcel.locator(".take-parcel").click()
         driver.locator("#parcelList .badge",has_text="Taklif").first.wait_for()
         passenger.evaluate("loadParcels()")
+        assert "20 000" in passenger.inner_text("#parcelList .card")
+        driver.evaluate("const q=getProfile();q.role='driver';localStorage.profile=JSON.stringify(q)")
         passenger.click("#parcelList button[onclick*='decideOffer'][onclick*='true']")
         passenger.locator("#parcelList .smart-hub").wait_for()
         driver.evaluate("loadParcels()")
@@ -405,7 +411,7 @@ with tempfile.TemporaryDirectory() as folder:
             passenger.set_viewport_size({"width":width,"height":750})
             for sheet in ("createAdSheet","radarSheet","placesSheet","createOrderSheet","bookingSheet","matchSheet","smartRideSheet","callSheet","parcelSheet","scheduleSheet","moreSheet","cardMenuSheet","introSheet","topicSheet"):
                 passenger.evaluate("id=>openSheet(id)",sheet)
-                passenger.wait_for_timeout(400)
+                passenger.wait_for_timeout(120)
                 assert passenger.evaluate("document.documentElement.scrollWidth") == width
                 assert passenger.evaluate("()=>{const e=document.querySelector('.open .sheet-body');return e.scrollWidth<=e.clientWidth+1}"), (width,sheet)
             passenger.keyboard.press("Escape")
@@ -496,6 +502,56 @@ with tempfile.TemporaryDirectory() as folder:
         os.environ["ADMIN_TELEGRAM_IDS"]="2"
         admin=page("driver","456")
         admin.evaluate("nav('admin')")
+        # The panel opens on its numbers; every section is one tap away and "back" returns here.
+        admin.locator("#adminStats .admin-stat").nth(3).wait_for()
+        assert admin.locator("#adminTopics").is_hidden()
+        assert "yo‘q" in admin.inner_text("#adminTodo") or "kutmoqda" in admin.inner_text("#adminTodo")
+        shot(admin,"admin_home")
+        for section in ("accounts","tickets","verify","bot","news","banner","vip","boost","promo","deal","topics"):
+            admin.click(f"#adminMenu [data-id={section}]")
+            assert admin.locator("#screen-admin [data-admin]:not([hidden])").count()==1 and admin.locator("#adminHome").is_hidden()
+            for width in (320,375):
+                admin.set_viewport_size({"width":width,"height":812});assert admin.evaluate("document.documentElement.scrollWidth")==width,(width,section)
+            if section in ("accounts","vip"): shot(admin,"admin_"+section)
+            admin.click("#screen-admin [aria-label=Orqaga]")
+            assert admin.locator("#adminHome").is_visible()
+        for width in (320,375):
+            admin.set_viewport_size({"width":width,"height":812});assert admin.evaluate("document.documentElement.scrollWidth")==width,width
+        # News with a picture reaches a passenger, who likes it; the banner greets them for three seconds.
+        image=lambda color,w,h:{"name":"a.png","mimeType":"image/png","buffer":base64.b64decode(admin.evaluate("([a,w,h])=>{const c=document.createElement('canvas');c.width=w;c.height=h;const x=c.getContext('2d');const g=x.createLinearGradient(0,0,w,h);g.addColorStop(0,a);g.addColorStop(1,'#ffc21a');x.fillStyle=g;x.fillRect(0,0,w,h);return c.toDataURL().split(',')[1]}",[color,w,h]))}
+        admin.click("#adminMenu [data-id=news]")
+        admin.fill("#adminNewsTitle","Yangi yo‘nalish ochildi");admin.fill("#adminNewsBody","Endi Ingichkadan Buxoroga ham qatnov bor.\nHar kuni ertalab.")
+        admin.set_input_files("#adminNewsPhoto",image("#2563eb",1600,1000))
+        admin.click("#adminNewsSend")
+        admin.locator("#adminNewsList .news-card img").wait_for()
+        shot(admin,"admin_news")
+        admin.click("#screen-admin [aria-label=Orqaga]")
+        admin.click("#adminMenu [data-id=banner]")
+        admin.set_input_files("#adminBannerPhoto",image("#8b5cf6",900,1400))
+        admin.click("#adminBannerSend")
+        admin.locator("#adminBannerNow img").wait_for()
+        shot(admin,"admin_banner")
+        admin.click("#screen-admin [aria-label=Orqaga]")
+        reader=browser.new_page(viewport={"width":375,"height":812},service_workers="block");reader.route("**/*",route);reader.on("pageerror",lambda e:errors.append(str(e)))
+        reader.add_init_script(f"window.WebSocket=class{{static OPEN=1;readyState=3;send(){{}}close(){{}}}};window.Telegram={{WebApp:{{initData:{json.dumps(signed_data(1))},ready(){{}},expand(){{}}}}}};localStorage.profile=JSON.stringify({{name:'Ali',role:'client',phone:'123',telegram_id:'1'}});localStorage.introSeen='1'")
+        reader.goto("https://test.local/")
+        reader.locator("#banner.open").wait_for()
+        opened=reader.evaluate("performance.now()")
+        shot(reader,"banner")
+        reader.wait_for_function("!document.querySelector('#banner.open')")
+        assert 2000<reader.evaluate("performance.now()")-opened<4500
+        like=reader.locator("#homeNewsList .news-like")
+        like.click()
+        reader.locator("#homeNewsList .news-like[aria-pressed=true]",has_text="1").wait_for()
+        reader.locator("#homeNews").scroll_into_view_if_needed();shot(reader,"home_news")
+        reader.evaluate("openNews()")
+        reader.locator("#newsList .news-like[aria-pressed=true]",has_text="1").wait_for()
+        assert reader.evaluate("document.querySelector('#newsList img').decode().then(()=>document.documentElement.scrollWidth)")==375
+        shot(reader,"news")
+        reader.locator("#newsList .news-like").click()
+        reader.locator("#newsList .news-like[aria-pressed=false]",has_text="0").wait_for()
+        reader.close()
+        admin.click("#adminMenu [data-id=topics]")
         admin.locator("#adminTopics .topic-row").nth(2).wait_for()
         admin.click("button[onclick='openTopicEditor()']")
         shot(admin,"topic_editor")
@@ -503,7 +559,7 @@ with tempfile.TemporaryDirectory() as folder:
         assert admin.locator("#topicSheet.open").count()==1
         admin.click("#topKinds [data-kind=price]")
         admin.fill("#top-price","50 000")
-        admin.locator("#topEmoji button",has_text="💎").click()
+        admin.locator("#topEmoji [data-emoji='💎']").click()
         admin.click("#topColors .violet")
         assert "50 000 so‘mlik" in admin.inner_text("#topPreview") and admin.locator("#topPreview .topic.violet").count()==1
         shot(admin,"topic_editor_price")
@@ -529,6 +585,7 @@ with tempfile.TemporaryDirectory() as folder:
         admin.click("#saveTopicBtn")
         admin.locator("#topicTitle",has_text="Tezkor 50").wait_for()
         admin.evaluate("nav('admin')")
+        admin.click("#adminMenu [data-id=topics]")
         admin.once("dialog",lambda d:d.accept())
         admin.locator("#adminTopics .topic-row",has_text="Tezkor 50").locator("[aria-label*='chirish']").click()
         admin.wait_for_function("document.querySelectorAll('#adminTopics .topic-row').length===3")
