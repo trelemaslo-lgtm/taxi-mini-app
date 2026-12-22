@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 import db
 import smart
+import social
 from test_auth_helpers import empty_database, headers as auth_headers, signed_contact
 
 
@@ -392,3 +393,46 @@ class OrderTests(unittest.TestCase):
             r=self.client.get("/api/"+url,headers=auth_headers(10 if url in ("orders/stats","bookings/reminders") else 1))
             self.assertEqual(r.status_code,200,url)
         self.assertEqual(db.monetization_overview()["donations_total"],5000.0)
+
+    def test_chat_reaches_people_who_are_offline(self):
+        def send(uid,to,text="Salom"):
+            return self.client.post("/api/chat/messages",json={"to":to,"text":text},headers=auth_headers(uid))
+        def get(uid,url):
+            return self.client.get("/api/chat/"+url,headers=auth_headers(uid)).json
+        with patch.object(social,"later") as later:
+            first=send(1,"456","Salom t.me/spam").json["message"]
+            send(1,"456","Yana")
+            self.assertEqual(later.call_count,1)   # one Telegram message for the unread conversation
+        with patch.object(smart,"deliver") as deliver:
+            social.notify_unread(first["id"])
+            self.assertEqual(deliver.call_args.args,(["2"],"Yangi xabar\nFoydalanuvchi: Salom t me spam","chats"))
+        self.assertEqual([(t["phone"],t["unread"],t["text"]) for t in get(2,"threads")["threads"]],[("123",2,"Yana")])
+        self.assertEqual(get(1,"messages?peer=456")["read_up_to"],0)
+        self.assertEqual([(m["mine"],m["text"]) for m in get(2,"messages?peer=123")["messages"]],[(False,"Salom t.me/spam"),(False,"Yana")])
+        seen=get(1,"messages?peer=456&after="+str(first["id"]))
+        self.assertEqual((len(seen["messages"]),seen["read_up_to"]>first["id"]),(1,True))
+        with patch.object(smart,"deliver") as deliver:
+            social.notify_unread(first["id"]);deliver.assert_not_called()   # already read
+        self.assertEqual(get(2,"threads")["threads"][0]["unread"],0)
+        self.assertEqual(get(3,"threads")["threads"],[])   # nobody else sees the conversation
+        self.assertEqual(get(3,"messages?peer=123")["messages"],[])
+        self.assertEqual([send(1,"999").status_code,send(1,"123").status_code,send(1,"456"," ").status_code,send(1,"456","x"*2001).status_code],[404,400,400,400])
+        for _ in range(28):self.assertEqual(send(1,"456").status_code,200)
+        self.assertEqual(send(1,"456").status_code,429)
+
+    def test_public_profile_shows_no_private_data(self):
+        def save(uid,**data):
+            return self.client.post("/api/account/profile",json=data,headers=auth_headers(uid)).status_code
+        self.assertEqual(save(2,name=""),400)
+        self.assertEqual(save(2,name="Ali",role="driver",carBrand="Cobalt",carNumber="01A",bio="Salom",photo="https://x.uz/a.jpg"),200)
+        order=self.submit(1).json["order"]["id"]
+        with db.get_conn() as conn:conn.execute("UPDATE ride_orders SET status='done',driver_phone='456' WHERE id=?",(order,))
+        db.rate_order(order,"123",5,["clean"])
+        r=self.client.get("/api/profiles/456",headers=auth_headers(1));p=r.json["profile"]
+        self.assertEqual((p["name"],p["role"],p["car_brand"],p["trips"],p["rating"],p["reviews"][0]["tags"]),("Ali","driver","Cobalt",1,5.0,["clean"]))
+        self.assertNotIn("123",r.get_data(as_text=True).replace(str(p["since"]),"").replace(str(p["reviews"][0]["ts"]),""))   # who rated stays unknown
+        for bad in ("javascript:alert(1)","https://x.uz/a.jpg');x","data:text/html;base64,AAAA"):
+            save(2,name="Ali",photo=bad)
+            self.assertEqual(social.people(["456"])["456"]["photo"],"")
+        self.assertEqual(self.client.get("/api/profiles/999",headers=auth_headers(1)).status_code,404)
+        self.assertEqual(self.client.get("/api/profiles/456").status_code,401)

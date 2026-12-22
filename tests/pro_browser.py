@@ -49,6 +49,7 @@ with tempfile.TemporaryDirectory() as folder:
             p.route("**/*",route)
             uid=1 if phone=="123" else 2
             init=signed_data(uid)
+            p.add_init_script("window.WebSocket=class{static OPEN=1;readyState=3;send(){}close(){}}")   # nobody is online
             p.add_init_script(f"window.Telegram={{WebApp:{{initData:{json.dumps(init)},initDataUnsafe:{{user:{{id:{uid}}}}},ready:()=>{{}},expand:()=>{{}},requestWriteAccess:cb=>{{window.writeAsked=(window.writeAsked||0)+1;cb(true)}}}}}};localStorage.role='{role}';localStorage.profile=JSON.stringify({{name:'Test {role}',role:'{role}',phone:'{phone}',telegram_id:'{uid}'}});localStorage.sfx='0'")
             p.goto("https://test.local/")
             p.wait_for_timeout(1000)
@@ -157,6 +158,76 @@ with tempfile.TemporaryDirectory() as folder:
         passenger.click("#cards .card-name")
         assert "Toza mashina · 1" in passenger.text_content("#detailBody")
         passenger.keyboard.press("Escape")
+        # The passenger writes while the driver is not in the app; the driver finds the message later.
+        def shot(p,name):
+            if os.environ.get("SHOTS"): p.wait_for_timeout(700); p.screenshot(path=os.path.join(os.environ["SHOTS"],name+("_pg" if os.environ.get("TEST_DATABASE_URL") else "")+".png"))
+        shot(passenger,"home")
+        passenger.click("#cards .action.msg")
+        passenger.locator("#chatRoom .empty").wait_for()
+        passenger.fill("#chatInput","Salom, <b>joy</b> bormi?")
+        passenger.press("#chatInput","Enter")
+        passenger.locator(".bubble.mine[data-state=sent]").wait_for()
+        offline=lambda r:r.abort()
+        passenger.route("**/api/chat/messages",offline)
+        passenger.fill("#chatInput","Ikkinchi")
+        passenger.click(".send-btn")
+        passenger.locator(".bubble[data-state=failed]").wait_for()
+        passenger.unroute("**/api/chat/messages",offline)
+        passenger.click(".bubble[data-state=failed]")   # one tap sends it again
+        passenger.wait_for_function("document.querySelectorAll('.bubble[data-state=sent]').length===2")
+        driver.evaluate("refreshThreads()")
+        driver.locator("#chatsBtn.has-unread[data-unread='2']").wait_for()
+        driver.click("#chatsBtn")
+        driver.locator(".thread .count",has_text="2").wait_for()
+        shot(driver,"chats")
+        driver.click(".thread")
+        driver.locator(".bubble").nth(1).wait_for()
+        assert "Salom, <b>joy</b> bormi?" in driver.inner_text("#chatRoom")
+        driver.fill("#chatInput","Bor, ikkita joy")
+        driver.click(".send-btn")
+        driver.locator(".bubble.mine[data-state=sent]").wait_for()
+        passenger.evaluate("syncChat()")
+        passenger.locator(".bubble:not(.mine)",has_text="Bor, ikkita joy").wait_for()
+        assert passenger.locator(".bubble[data-state=read]").count()==2 and passenger.locator(".bubble").count()==3
+        passenger.evaluate("handleWs({type:'typing',from:'456'})")
+        shot(passenger,"chat")
+        # The chat header opens the driver's public profile.
+        driver.evaluate("setProfile({...getProfile(),name:'Ali Valiyev',carBrand:'Cobalt',carNumber:'01 A 777 AA',bio:'10 yillik haydovchiman',photo:(()=>{const c=document.createElement('canvas');c.width=720;c.height=540;c.getContext('2d').fillRect(0,0,720,540);return c.toDataURL('image/png')})()})")
+        driver.wait_for_timeout(400)
+        passenger.click(".chat-who")
+        passenger.locator("#publicProfileBody .face.xl").wait_for()
+        about=passenger.inner_text("#publicProfileBody")
+        assert all(x in about for x in ("Ali Valiyev","01 A 777 AA","10 yillik haydovchiman","Toza mashina","1 baho")),about
+        import social
+        assert social.people(["456"])["456"]["photo"].startswith("data:image/jpeg;base64,")   # a small copy
+        shot(passenger,"profile")
+        for width in (320,390):
+            passenger.set_viewport_size({"width":width,"height":750})
+            assert passenger.evaluate("document.documentElement.scrollWidth")==width
+            assert passenger.evaluate("()=>{const e=document.querySelector('.open .sheet-body');return e.scrollWidth<=e.clientWidth+1}")
+            assert passenger.evaluate("()=>{const e=document.querySelector('.topbar');return e.scrollWidth<=e.clientWidth}"),width
+        passenger.set_viewport_size({"width":375,"height":812})
+        passenger.wait_for_timeout(600)
+        grip=passenger.locator("#publicProfileSheet .sheet-grip").bounding_box()
+        passenger.mouse.move(187,grip["y"]+2);passenger.mouse.down()
+        passenger.mouse.move(187,grip["y"]+90,steps=4);passenger.mouse.move(187,grip["y"]+220,steps=4);passenger.mouse.up()
+        assert passenger.locator("#publicProfileSheet.open").count()==0   # pulled down
+        passenger.click(".chat-head .icon-btn")
+        passenger.locator("#screen-home.active").wait_for()
+        passenger.click("#cards .card-avatar")
+        passenger.locator("#publicProfileSheet.open .face.xl").wait_for()
+        passenger.keyboard.press("Escape")
+        passenger.click("#themeBtn")
+        passenger.wait_for_timeout(700)
+        shot(passenger,"home_light")
+        passenger.click("#themeBtn")
+        # The button under a Telegram message about a chat leads straight to the conversations.
+        passenger.goto("https://test.local/?open=chats")
+        passenger.locator("#screen-chats.active .thread").wait_for()
+        passenger.click("#navHome")
+        passenger.locator("#cards .card-name").wait_for()
+        driver.click(".chat-head .icon-btn")
+        driver.locator("#screen-chats.active").wait_for()
         driver.click("#navProfile")
         driver.wait_for_timeout(450)
         assert "25 000" in driver.inner_text("#driverMetrics")

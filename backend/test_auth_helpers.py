@@ -8,7 +8,9 @@ from urllib.parse import urlencode, urlsplit
 import smart
 
 # Tests never write to real Telegram users.
-smart.deliver=lambda chat_ids,text:None
+smart.deliver=lambda chat_ids,text,screen="":None
+import social
+social.later=lambda function,*args:None
 # Nor do they touch the real database: SQLite, or a throw-away local Postgres.
 os.environ["DATABASE_URL"]=os.environ.get("TEST_DATABASE_URL","")
 

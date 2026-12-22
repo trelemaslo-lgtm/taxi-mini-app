@@ -136,8 +136,9 @@
       </div>
 
       <div class="top-actions">
+        <button id="chatsBtn" class="icon-btn" onclick="openChats()" aria-label="Suhbatlar"><svg class="i"><use href="#i-chat"/></svg></button>
         <button id="themeBtn" class="icon-btn" aria-label="Mavzu"><svg class="i"><use href="#i-moon"/></svg></button>
-        <button class="icon-btn" onclick="openSheet('settingsSheet')" aria-label="Sozlamalar"><svg class="i"><use href="#i-settings"/></svg></button>
+        <button class="icon-btn top-settings" onclick="openSheet('settingsSheet')" aria-label="Sozlamalar"><svg class="i"><use href="#i-settings"/></svg></button>
       </div>
     </header>
 
@@ -343,23 +344,32 @@
         </div>
       </section>
 
+      <!-- SCREEN: CONVERSATIONS -->
+      <section id="screen-chats" class="screen">
+        <div class="feed-header"><h2 class="section-title">Suhbatlar</h2></div>
+        <div id="threadList" class="cards small-cards"></div>
+        <p class="hint">Xabarlar 30 kun saqlanadi.</p>
+      </section>
+
       <!-- SCREEN: CHAT -->
       <section id="screen-chat" class="screen">
         <div class="chat-head">
-          <button class="icon-btn" onclick="nav('home')" aria-label="Orqaga"><svg class="i"><use href="#i-chev-l"/></svg></button>
-          <div class="chat-avatar"><svg class="i"><use href="#i-user"/></svg></div>
-          <div class="chat-meta">
-            <div class="chat-name" id="chatPeer">Chat</div>
-            <div id="typingLine" class="chat-typing"></div>
-          </div>
+          <button class="icon-btn" onclick="closeChat()" aria-label="Orqaga"><svg class="i"><use href="#i-chev-l"/></svg></button>
+          <button class="chat-who" onclick="openProfile(currentChatPeer,qs('chatPeer').textContent)" aria-label="Profilni ko‘rish">
+            <span id="chatFace"></span>
+            <span class="chat-meta">
+              <span class="chat-name" id="chatPeer">Chat</span>
+              <span id="typingLine" class="chat-typing"></span>
+            </span>
+          </button>
         </div>
 
         <div id="chatRoom" class="chat-room"></div>
 
         <div class="chat-input-row">
-          <input id="chatInput" placeholder="Xabar yozing..." oninput="__typing()" enterkeyhint="send"
+          <input id="chatInput" placeholder="Xabar yozing..." maxlength="2000" autocomplete="off" oninput="__typing()" enterkeyhint="send"
                  onkeydown="if(event.key==='Enter'){event.preventDefault();__sendMsg();}" />
-          <button class="send-btn" onclick="__sendMsg()" aria-label="Yuborish"><svg class="i"><use href="#i-send"/></svg></button>
+          <button class="send-btn" onmousedown="event.preventDefault()" onclick="__sendMsg()" aria-label="Yuborish"><svg class="i"><use href="#i-send"/></svg></button>
         </div>
       </section>
 
@@ -401,6 +411,11 @@
           <button class="list-row" onclick="openSheet('editProfileSheet')">
             <span class="row-ico blue"><svg class="i"><use href="#i-user"/></svg></span>
             <span class="row-text">Profilni tahrirlash</span>
+            <svg class="i row-go"><use href="#i-chev-r"/></svg>
+          </button>
+          <button class="list-row" onclick="openProfile(getProfile().phone)">
+            <span class="row-ico teal"><svg class="i"><use href="#i-eye"/></svg></span>
+            <span class="row-text">Boshqalar meni qanday ko‘radi</span>
             <svg class="i row-go"><use href="#i-chev-r"/></svg>
           </button>
           <button class="list-row" onclick="openSheet('myAdsSheet')">
@@ -793,6 +808,8 @@
           <label class="field"><span>Mashina</span><input id="ep-car-brand" /></label>
           <label class="field"><span>Raqam</span><input id="ep-car-number" autocapitalize="characters" /></label>
         </div>
+        <label class="field"><span>O‘zim haqimda</span><textarea id="ep-bio" rows="2" maxlength="300" placeholder="Masalan: 10 yillik haydovchiman"></textarea></label>
+        <p class="hint">Ism, rasm, mashina va shu matnni boshqalar ham ko‘radi.</p>
         <label class="field file-field">
           <span>Profil rasmi</span>
           <span class="file-pick"><svg class="i"><use href="#i-image"/></svg> Qurilmadan tanlash</span>
@@ -801,6 +818,18 @@
 
         <button class="btn primary lg full" onclick="saveProfileEdit()"><svg class="i"><use href="#i-check"/></svg> Saqlash</button>
       </div>
+    </div>
+  </div>
+
+  <!-- PUBLIC PROFILE -->
+  <div id="publicProfileSheet" class="sheet-wrap" onclick="sheetOutside(event,'publicProfileSheet')">
+    <div class="bottom-sheet">
+      <div class="sheet-grip"></div>
+      <div class="sheet-head">
+        <div class="sheet-head-title">Profil</div>
+        <button class="icon-btn" onclick="closeSheet('publicProfileSheet')" aria-label="Yopish"><svg class="i"><use href="#i-x"/></svg></button>
+      </div>
+      <div id="publicProfileBody" class="sheet-body form-grid"></div>
     </div>
   </div>
 
@@ -915,5 +944,7 @@
   <script defer src="./app.js"></script>
   <script defer src="./pro.js"></script>
   <script defer src="./smart.js"></script>
+  <script defer src="./social.js"></script>
+  <script defer src="./motion.js"></script>
 </body>
 </html>

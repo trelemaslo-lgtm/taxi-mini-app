@@ -1,4 +1,4 @@
-"""Authenticated, foreground-only chat transport. No chat history or presence broadcast."""
+"""Authenticated, foreground-only chat transport. It stores nothing: the backend keeps the messages."""
 import asyncio
 import json
 import os
