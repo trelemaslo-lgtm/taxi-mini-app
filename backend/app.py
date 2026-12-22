@@ -10,6 +10,7 @@ from flask_cors import CORS
 
 import db
 import smart
+import social
 import math
 
 app = Flask(__name__)
@@ -118,7 +119,8 @@ BOUND_READS = {"api_ads_list","api_ads_get","api_driver_of_week","api_daily_deal
     "api_top_drivers","api_driver_profile","api_driver_reviews","api_news_list",
     "api_payment_providers","api_maps_deeplink","api_ads_view","api_ads_like",
     "api_promo_apply","api_ws_ticket","api_account_notify","api_smart_ride","api_smart_location",
-    "api_smart_alert","api_smart_match","api_mark_notifications","api_smart_pin_reset"}
+    "api_smart_alert","api_smart_match","api_mark_notifications","api_smart_pin_reset",
+    "api_chat_send","api_chat_messages","api_chat_threads","api_account_profile","api_public_profile"}
 DRIVER_ACTIONS={"api_orders_respond","api_orders_status","api_driver_availability","api_driver_calendar","api_smart_location"}
 
 
@@ -250,6 +252,45 @@ def api_ws_verify():
     """For the chat server: whose signed ticket is this?"""
     data=smart.check_ticket((request.get_json(force=True) or {}).get("ticket"))
     return jsonify(data) if data else (jsonify(ok=False,error="invalid_ticket"),403)
+
+
+@app.post("/api/chat/messages")
+def api_chat_send():
+    data=request.get_json(force=True) or {}
+    text,to=data.get("text"),data.get("to")
+    if not isinstance(text,str) or not text.strip() or len(text)>2000 or not isinstance(to,str):
+        return jsonify(ok=False,error="invalid_message"),400
+    to=smart.bound_phone(to.strip())
+    if to==g.account["phone"]:
+        return jsonify(ok=False,error="own_number"),400
+    message,refused=social.send(g.account["phone"],to,text.strip())
+    if refused:
+        return jsonify(ok=False,error=refused),404 if refused=="not_registered" else 429
+    return jsonify(ok=True,message=message)
+
+
+@app.get("/api/chat/messages")
+def api_chat_messages():
+    peer=smart.bound_phone(request.args.get("peer","").strip())
+    return jsonify(ok=True,**social.conversation(g.account["phone"],peer,int(request.args.get("after","0"))))
+
+
+@app.get("/api/chat/threads")
+def api_chat_threads():
+    return jsonify(ok=True,threads=social.threads(g.account["phone"],request.args.get("photos")=="1"))
+
+
+@app.post("/api/account/profile")
+def api_account_profile():
+    """The device keeps the profile; this copy is what other people see."""
+    social.save_profile(g.account,request.get_json(force=True) or {})
+    return jsonify(ok=True)
+
+
+@app.get("/api/profiles/<path:phone>")
+def api_public_profile(phone):
+    profile=social.public_profile(smart.bound_phone(phone))
+    return jsonify(ok=True,profile=profile) if profile else (jsonify(ok=False,error="not_found"),404)
 
 
 @app.get("/api/smart/rides/<order_id>")
@@ -778,6 +819,9 @@ def api_top_drivers():
     stats = db.stats_for([d["phone"] for d in drivers])
     for d in drivers:
         d.update({k: stats[d["phone"]][k] for k in ("rating", "ratings_count")})
+    who = social.people([d["phone"] for d in drivers])
+    for d in drivers:
+        d.update(who[d["phone"]])
     return jsonify({"ok": True, "drivers": drivers})
 
 

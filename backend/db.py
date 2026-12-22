@@ -339,7 +339,9 @@ def init_db() -> None:
     conn.commit()
     conn.close()
     import smart
+    import social
     smart.init()
+    social.init()
 
 
 # ---------------- ADS ----------------

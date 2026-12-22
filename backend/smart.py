@@ -182,15 +182,15 @@ def start_ride(order_id, driver, pin):
 _telegram=ThreadPoolExecutor(max_workers=4,thread_name_prefix="telegram")
 
 
-def deliver(chat_ids, text):
+def deliver(chat_ids, text, screen=""):
     """Send in the background: a slow Telegram must not slow the app down."""
     for chat_id in chat_ids:
-        _telegram.submit(_send,chat_id,text)
+        _telegram.submit(_send,chat_id,text,screen)
 
 
-def _send(chat_id, text):
+def _send(chat_id, text, screen=""):
     url=f"https://api.telegram.org/bot{os.environ.get('TELEGRAM_BOT_TOKEN','').strip()}/sendMessage"
-    app_url=os.environ.get("FRONTEND_URL","https://taxi-frontend-j5s5.onrender.com/")
+    app_url=os.environ.get("FRONTEND_URL","https://taxi-frontend-j5s5.onrender.com/")+(f"?open={screen}" if screen else "")
     message={"chat_id":chat_id,"text":text,"link_preview_options":{"is_disabled":True},
              "reply_markup":{"inline_keyboard":[[{"text":"Ilovani ochish","web_app":{"url":app_url}}]]}}
     for _ in range(2):
@@ -221,9 +221,13 @@ def notify(conn, phone, title, body):
             WHERE a.phone=? AND COALESCE(n.enabled,1)=1""",(phone,))],f"{title}\n{body}")
 
 
+def plain_text(value, limit):
+    """User-typed text, without anything Telegram would turn into a link or a mention."""
+    return re.sub(r"[./:@\s]+"," ",str(value)).strip()[:limit]
+
+
 def route_text(from_place, to_place):
-    """User-typed places, without anything Telegram would turn into a link or a mention."""
-    return " → ".join(re.sub(r"[./:@\s]+"," ",str(p)).strip()[:60] for p in (from_place,to_place))
+    return " → ".join(plain_text(p,60) for p in (from_place,to_place))
 
 
 def time_text(value):
