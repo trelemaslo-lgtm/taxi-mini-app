@@ -12,6 +12,7 @@ import db
 import smart
 import social
 import travel
+import topics
 import bot
 import logging
 import math
@@ -105,7 +106,7 @@ def protect_admin_routes():
 # All remaining API endpoints require Telegram's signed init data and an approved
 # phone binding. The endpoint map fails closed for new, unclassified routes.
 ACTOR_FIELDS = {
-    "api_ads_create":"phone", "api_ads_seats":"phone", "api_ads_delete":"phone",
+    "api_ads_create":"phone", "api_ads_update":"phone", "api_ads_seats":"phone", "api_ads_delete":"phone",
     "api_orders_create":"client_phone","api_orders_respond":"driver_phone",
     "api_offer_decision":"client_phone","api_orders_status":"actor_phone","api_orders_cancel":"actor_phone",
     "api_donate":"phone","api_orders_rate":"actor_phone","api_favorites_toggle":"user_phone",
@@ -118,7 +119,7 @@ QUERY_FIELDS = {
     "api_support_tickets_list":"user_phone"
 }
 PATH_FIELDS = {"api_user_stats","api_driver_availability","api_driver_calendar"}
-BOUND_READS = {"api_ads_list","api_ads_get","api_driver_of_week","api_daily_deal_get",
+BOUND_READS = {"api_topics_list","api_ads_list","api_ads_get","api_driver_of_week","api_daily_deal_get",
     "api_top_drivers","api_driver_profile","api_driver_reviews","api_news_list",
     "api_payment_providers","api_maps_deeplink","api_ads_view","api_ads_like",
     "api_promo_apply","api_ws_ticket","api_account_notify","api_smart_ride","api_smart_location",
@@ -433,59 +434,87 @@ def valid_seat_ids(value):
     return isinstance(value, list) and all(isinstance(x, str) and x in SEAT_IDS for x in value) and len(set(value)) == len(value)
 
 
+def ad_fields(data, role):
+    """What its owner may set in an ad, checked. Returns (fields, error)."""
+    topic = topics.get(data.get("topic_id"))
+    if not topic:
+        return None, "topic_required"
+    data = {**data, **({"from": topic["from"], "to": topic["to"]} if topic["kind"] == "route" else {"price": topic["price"]})}
+    for k in ("from", "to", "type", "price"):
+        if not data.get(k):
+            return None, f"missing_{k}"
+    # the feed sorts and filters by price, so only a positive whole number is useful
+    price = str(data["price"]).strip()
+    if not (price.isascii() and price.isdigit() and int(price) > 0):
+        return None, "invalid_price"
+    places = [str(data[k]).strip() for k in ("from", "to")]
+    if not all(places) or places[0].lower() == places[1].lower():
+        return None, "invalid_route"
+    seats = int(data.get("seats") or 0)
+    if not 0 <= seats <= 6:
+        return None, "invalid_seats"
+    layout = data.get("seat_layout")
+    if layout is not None and (role != "driver" or not valid_seat_ids(layout) or len(layout) != data.get("seats")):
+        return None, "invalid_seat_layout"
+    # the number people call; the account's own number unless the driver gave another one
+    contact = str(data.get("contact_phone") or "").strip()
+    if contact and contact != g.account["phone"]:
+        digits = smart.canonical_phone(contact)
+        if not digits or len(digits) < 9:
+            return None, "invalid_contact_phone"
+        contact = "+" + ("998" if len(digits) == 9 else "") + digits
+    return {"from": places[0], "to": places[1], "type": str(data["type"]), "price": price, "seats": seats, "seat_layout": layout,
+            "comment": str(data.get("comment") or ""), "topic_id": topic["id"], "contact_phone": contact or None}, None
+
+
 @app.post("/api/ads")
 def api_ads_create():
-    try:
-        data = request.get_json(force=True) or {}
-        required = ["role", "name", "phone", "from", "to", "type", "price"]
-        for k in required:
-            if not data.get(k):
-                return jsonify({"ok": False, "error": f"missing_{k}"}), 400
+    data = request.get_json(force=True) or {}
+    for k in ("role", "name", "phone"):
+        if not data.get(k):
+            return jsonify({"ok": False, "error": f"missing_{k}"}), 400
+    if data["role"] not in ("driver", "client"):
+        return jsonify({"ok": False, "error": "invalid_role"}), 400
+    fields, error = ad_fields(data, data["role"])
+    if error:
+        return jsonify({"ok": False, "error": error}), 400
+    ad_id = str(uuid.uuid4())
+    db.insert_ad({**fields, "id": ad_id, "created_at": int(time.time()), "lat": data.get("lat"), "lng": data.get("lng"),
+                  **{k: data[k] for k in ("role", "name", "phone")}, **{k: data.get(k, "") for k in ("carBrand", "carNumber", "photo")}})
+    return jsonify({"ok": True, "id": ad_id})
 
-        if data["role"] not in ("driver", "client"):
-            return jsonify({"ok": False, "error": "invalid_role"}), 400
-        # the feed sorts and filters by price, so only a positive whole number is useful
-        price = str(data["price"]).strip()
-        if not (price.isascii() and price.isdigit() and int(price) > 0):
-            return jsonify({"ok": False, "error": "invalid_price"}), 400
-        places = [str(data[k]).strip() for k in ("from", "to")]
-        if not all(places) or places[0].lower() == places[1].lower():
-            return jsonify({"ok": False, "error": "invalid_route"}), 400
-        seats = int(data.get("seats") or 0)
-        if not 0 <= seats <= 6:
-            return jsonify({"ok": False, "error": "invalid_seats"}), 400
 
-        layout = data.get("seat_layout")
-        if layout is not None and (data.get("role") != "driver" or not valid_seat_ids(layout)
-                                   or len(layout) != data.get("seats")):
-            return jsonify({"ok": False, "error": "invalid_seat_layout"}), 400
-        ad_id = str(uuid.uuid4())
-        ad = {
-            "id": ad_id,
-            "role": data.get("role"),
-            "name": data.get("name"),
-            "phone": data.get("phone"),
-            "carBrand": data.get("carBrand", ""),
-            "carNumber": data.get("carNumber", ""),
-            "photo": data.get("photo", ""),
-            "from": places[0],
-            "to": places[1],
-            "type": data.get("type"),
-            "price": price,
-            "seats": seats,
-            "seat_layout": layout,
-            "comment": data.get("comment", ""),
-            "lat": data.get("lat", None),
-            "lng": data.get("lng", None),
-            "created_at": int(time.time()),
-        }
+@app.patch("/api/ads/<ad_id>")
+def api_ads_update(ad_id):
+    data = request.get_json(force=True) or {}
+    ad = db.get_ad(ad_id)
+    if not ad or ad["phone"] != g.account["phone"]:
+        return jsonify(ok=False, error="not_found"), 404
+    fields, error = ad_fields(data, ad["role"])
+    before = data.get("before")
+    if not error and not isinstance(before, dict):
+        error = "invalid_input"
+    if error:
+        return jsonify(ok=False, error=error), 400
+    error = db.update_ad(ad_id, ad["phone"], fields, before)
+    return (jsonify(ok=False, error=error), 409 if error == "seats_changed" else 404) if error else jsonify(ok=True)
 
-        db.insert_ad(ad)
-        return jsonify({"ok": True, "id": ad_id})
-    except (ValueError, TypeError):
-        raise  # bad input: handle_bad_input answers 400
-    except Exception as e:
-        return jsonify({"ok": False, "error": str(e)}), 500
+
+@app.get("/api/topics")
+def api_topics_list():
+    return jsonify(ok=True, topics=topics.every())
+
+
+@app.post("/api/admin/topics")
+def api_admin_topic_save():
+    topic_id = topics.save(request.get_json(force=True) or {})
+    return jsonify(ok=True, id=topic_id) if topic_id else (jsonify(ok=False, error="not_found"), 404)
+
+
+@app.delete("/api/admin/topics/<topic_id>")
+def api_admin_topic_delete(topic_id):
+    ok = topics.delete(topic_id)
+    return jsonify(ok=ok), 200 if ok else 404
 
 
 @app.get("/api/ads/<ad_id>")

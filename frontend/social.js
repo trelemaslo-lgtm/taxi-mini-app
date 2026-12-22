@@ -32,6 +32,7 @@ window.closeChat = ()=>{
   clearInterval(chatPoll);
   if(chatReturn === "screen-chats") return openChats();
   if(chatReturn === "screen-map") return nav("map");
+  if(chatReturn === "screen-topic") return openTopic(openTopicId);
   if(chatReturn === "screen-profile-view") return nav("profile");
   nav("home");
 };

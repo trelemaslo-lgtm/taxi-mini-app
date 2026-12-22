@@ -47,7 +47,7 @@ function suggestPlaces(text, other){
 const paintPlaces = {};
 function initPlaces(){
   for(const [sheet, a, b] of [["createOrderSheet","ord-from","ord-to"],["createAdSheet","ad-from","ad-to"],["parcelSheet","par-from","par-to"],
-                              ["scheduleSheet","sch-from","sch-to"],["matchSheet","matchFrom","matchTo"],["radarSheet","radarFrom","radarTo"]]){
+                              ["scheduleSheet","sch-from","sch-to"],["topicSheet","top-from","top-to"],["matchSheet","matchFrom","matchTo"],["radarSheet","radarFrom","radarTo"]]){
     const from = qs(a), to = qs(b), row = document.createElement("div");
     let active = from;
     row.className = "place-row";

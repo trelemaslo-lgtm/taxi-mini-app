@@ -23,6 +23,8 @@ with tempfile.TemporaryDirectory() as folder:
     with db.get_conn() as conn:
         for uid,phone in [(1,"123"),(2,"456")]:
             conn.execute("INSERT INTO account_bindings VALUES(?,?,?,?,?)",(str(uid),phone,phone,1,db.now_ts()))
+    import topics
+    T=topics.save({"kind":"route","name":"Ingichka – Samarqand","emoji":"🚗","color":"green","from":"Ingichka","to":"Samarqand"})
     errors = []
     def route(r):
         from urllib.parse import urlsplit
@@ -75,18 +77,50 @@ with tempfile.TemporaryDirectory() as folder:
             assert {tuple(r) for r in conn.execute("SELECT * FROM telegram_notify")}=={("1",0,1),("2",1,1)}
         assert driver.evaluate("syncTelegramNotify().then(()=>writeAsked)")==1
         driver.click("#navCreate")
-        driver.fill("#ad-from","Ingichka")
-        driver.fill("#ad-to","Samarqand")
+        # Nothing but the topics is shown until one is chosen; it fills in the route.
+        assert driver.locator("#sendAd").is_hidden() and driver.locator("#ad-price").is_hidden()
+        shot(driver,"ad_topics")
+        driver.locator("#adTopics .topic",has_text="Ingichka").click()
+        assert driver.input_value("#ad-from")=="Ingichka" and driver.input_value("#ad-to")=="Samarqand" and not driver.locator("#ad-to").is_editable()
         driver.fill("#ad-price","25000")
+        assert driver.input_value("#ad-phone")=="456"
+        driver.fill("#ad-phone","12345")
         driver.check("#seatLayoutEnabled")
         driver.click("#adSeatMap .front")
         driver.click("#adSeatMap .rear_left")
         assert driver.locator("#adSeats button[aria-pressed=true]").inner_text()=="2" and driver.locator("#adSeats button:disabled").count()==4
+        driver.click("#sendAd")   # the phone number is too short
+        assert driver.locator("#createAdSheet.open").count()==1 and not db.list_ads()
+        driver.fill("#ad-phone","+998 90 777 66 55")
+        shot(driver,"ad_form")
         driver.click("#sendAd")
         driver.wait_for_timeout(500)
         ad=db.list_ads()[0]
+        assert ad["topic_id"]==T and ad["contact_phone"]=="+998907776655"
+        # The driver lands in the topic with the new ad, and the number waits for the next one.
+        driver.locator("#screen-topic.active #cards .card .action.edit").wait_for()
+        driver.click("#navCreate")
+        assert driver.input_value("#ad-phone")=="+998 90 777 66 55" and driver.locator("#adTopics .chosen",has_text="Ingichka").count()==1
+        driver.keyboard.press("Escape")
+        driver.locator("#cards .action.edit").click()
+        assert driver.text_content("#adSheetTitle")=="E’lonni tahrirlash" and driver.locator("#adSeatMap .seat-cell[aria-pressed=true]").count()==2
+        driver.fill("#ad-comment","Yukxona bo‘sh")
+        shot(driver,"ad_edit")
+        driver.click("#sendAd")
+        driver.locator("#cards .card-note",has_text="Yukxona").wait_for()
+        assert db.get_ad(ad["id"])["seat_layout"]==["front","rear_left"] and len(db.list_ads())==1
+        shot(driver,"topic_own")
+        driver.click("#navHome")
         assert ad["seat_layout"]==["front","rear_left"]
         passenger.evaluate("loadAds()")
+        passenger.locator(f"#topicList .topic.live[data-id='{T}']").wait_for()
+        assert passenger.locator("#topicList .topic").count()==3 and passenger.locator("#cards .card").count()==0
+        shot(passenger,"home_topics")
+        passenger.evaluate("openTopic('first-1')")
+        assert "Hozircha e’lon yo‘q" in passenger.inner_text("#cards")
+        passenger.click("#screen-topic [aria-label=Orqaga]")
+        passenger.click(f"#topicList .topic[data-id='{T}']")
+        assert passenger.locator("#cards .action.edit").count()==0 and passenger.locator("#topicEdit").is_hidden()
         passenger.click("#cards .card-name")
         passenger.click("#detailBody .primary")
         passenger.click("#bookingSeatMap .front")
@@ -158,20 +192,21 @@ with tempfile.TemporaryDirectory() as folder:
         passenger.locator(".ride-stars").wait_for()
         if os.environ.get("SHOT"): passenger.locator(".ride-stars").scroll_into_view_if_needed(); passenger.screenshot(path=os.environ["SHOT"])
         passenger.click(".ride-stars button[aria-label='4 yulduz']")
-        passenger.locator("#cards .badge",has_text="4.0 (1)").wait_for(state="attached")
+        passenger.locator(".ride-stars button.on").nth(3).wait_for()
         assert passenger.locator(".ride-stars button.on").count()==4
         assert db.get_user_stats("456")["rating"]==4
         passenger.click(".ride-stars [data-tag=clean]")
         passenger.locator(".ride-stars [data-tag=clean][aria-pressed=true]:enabled").wait_for()
         if os.environ.get("SHOT"): passenger.locator(".ride-stars").scroll_into_view_if_needed(); passenger.screenshot(path=os.environ["SHOT"])
         assert db.get_user_stats("456")["tags"]=={"clean":1}
-        passenger.evaluate("loadAds()")
+        passenger.evaluate(f"openTopic('{T}');loadAds()")
+        passenger.locator("#cards .badge",has_text="4.0 (1)").wait_for()
         passenger.wait_for_timeout(300)
         passenger.click("#cards .card-name")
         assert "Toza mashina · 1" in passenger.text_content("#detailBody")
         passenger.keyboard.press("Escape")
         # The passenger writes while the driver is not in the app; the driver finds the message later.
-        shot(passenger,"home")
+        shot(passenger,"topic")
         # Rare actions live behind the three dots.
         passenger.click("#cards .action.more")
         assert passenger.locator("#cardMenu button").count()==6
@@ -179,6 +214,7 @@ with tempfile.TemporaryDirectory() as folder:
         passenger.locator("#cardMenu button",has_text="xaritada").click()
         assert "origin=Ingichka" in passenger.evaluate("opened")
         assert passenger.locator(".sheet-wrap.open").count()==0
+        passenger.click("#navHome")
         passenger.locator("#homeTiles .quick",has_text="Yana").click()
         shot(passenger,"more")
         passenger.locator("#moreTiles .quick",has_text="Narx radari").click()
@@ -204,6 +240,7 @@ with tempfile.TemporaryDirectory() as folder:
         assert passenger.locator("#mapCards button",has_text="Qayta urinish").count()==1
         passenger.click("#navHome")
         assert passenger.evaluate("friendlyTime('2020-03-05T09:18')")=="5-mart 2020, 09:18"
+        passenger.click(f"#topicList .topic[data-id='{T}']")
         passenger.click("#cards .action.msg")
         passenger.locator("#chatRoom .empty").wait_for()
         passenger.fill("#chatInput","Salom, <b>joy</b> bormi?")
@@ -255,28 +292,32 @@ with tempfile.TemporaryDirectory() as folder:
         passenger.mouse.move(187,grip["y"]+90,steps=4);passenger.mouse.move(187,grip["y"]+220,steps=4);passenger.mouse.up()
         assert passenger.locator("#publicProfileSheet.open").count()==0   # pulled down
         passenger.click(".chat-head .icon-btn")
-        passenger.locator("#screen-home.active").wait_for()
+        passenger.locator("#screen-topic.active").wait_for()   # back where the chat was opened
         passenger.click("#cards .card-avatar")
         passenger.locator("#publicProfileSheet.open .face.xl").wait_for()
         passenger.keyboard.press("Escape")
         passenger.click("#themeBtn")
         passenger.wait_for_timeout(700)
+        shot(passenger,"topic_light")
+        passenger.click("#navHome")
         shot(passenger,"home_light")
         passenger.click("#themeBtn")
         # The button under a Telegram message about a chat leads straight to the conversations.
         passenger.goto("https://test.local/?open=chats")
         passenger.locator("#screen-chats.active .thread").wait_for()
         passenger.click("#navHome")
+        passenger.click(f"#topicList .topic[data-id='{T}']")
         passenger.locator("#cards .card-name").wait_for()
         driver.click(".chat-head .icon-btn")
         driver.locator("#screen-chats.active").wait_for()
         # Telegram can't open tel: links, so the call starts from a page in the phone's browser.
         passenger.click("#cards .action.call")
-        passenger.locator("#callNumber:visible",has_text="456").wait_for()
+        passenger.locator("#callNumber:visible",has_text="+998907776655").wait_for()
         shot(passenger,"call")
         passenger.click("#callStart")
-        assert passenger.evaluate("opened")=="https://test.local/call.html#456"
+        assert passenger.evaluate("opened")=="https://test.local/call.html#+998907776655"
         passenger.keyboard.press("Escape")
+        passenger.click("#navHome")
         page_call=browser.new_page(service_workers="block");page_call.route("**/*",route);page_call.set_default_timeout(10000)
         page_call.add_init_script("window.dest=[];navigation.addEventListener('navigate',e=>{if(e.destination.url.startsWith('tel:')){dest.push(e.destination.url);e.preventDefault()}})")   # no real call
         page_call.goto("https://test.local/call.html#+998901112233")
@@ -312,7 +353,13 @@ with tempfile.TemporaryDirectory() as folder:
         import base64
         passenger.set_input_files("#par-photo",{"name":"a.png","mimeType":"image/png","buffer":base64.b64decode(passenger.evaluate("(()=>{const c=document.createElement('canvas');c.width=c.height=600;const x=c.getContext('2d');x.fillStyle='#b5763a';x.fillRect(0,0,600,600);x.fillStyle='#e8c08a';x.fillRect(250,0,100,600);return c.toDataURL().split(',')[1]})()"))})
         shot(passenger,"parcel_form")
-        passenger.check("#par-consent")
+        # The box must show its tick, and tapping the words works too.
+        look="()=>{const s=getComputedStyle(qs('par-consent'));return [s.width,s.backgroundImage.includes('svg')]}"
+        passenger.click("#sendParcel")
+        assert passenger.locator("#parcelSheet.open").count()==1 and passenger.evaluate(look)==["28px",False]
+        passenger.locator("#parcelSheet .seat-enable").click(position={"x":150,"y":20})
+        assert passenger.is_checked("#par-consent") and passenger.evaluate(look)==["28px",True]
+        shot(passenger,"parcel_consent")
         passenger.click("#sendParcel")
         passenger.locator("#parcelList .card",has_text="Kitoblar").wait_for()
         driver.evaluate("openParcels()")
@@ -331,7 +378,7 @@ with tempfile.TemporaryDirectory() as folder:
         driver.locator("#smartDetails",has_text="Vali, +998 90 111 22 33").wait_for()
         driver.keyboard.press("Escape")
         passenger.click("#navHome")
-        passenger.locator("#cards .card-name").wait_for()
+        passenger.locator("#topicList .topic").first.wait_for()
         assert passenger.locator("#ordersList .card",has_text="Kitoblar").count()==0
         driver.click("#navProfile")
         driver.wait_for_timeout(450)
@@ -356,13 +403,13 @@ with tempfile.TemporaryDirectory() as folder:
         passenger.keyboard.press("Escape")
         for width in (320,375,390,430,768):
             passenger.set_viewport_size({"width":width,"height":750})
-            for sheet in ("createAdSheet","radarSheet","placesSheet","createOrderSheet","bookingSheet","matchSheet","smartRideSheet","callSheet","parcelSheet","scheduleSheet","moreSheet","cardMenuSheet","introSheet"):
+            for sheet in ("createAdSheet","radarSheet","placesSheet","createOrderSheet","bookingSheet","matchSheet","smartRideSheet","callSheet","parcelSheet","scheduleSheet","moreSheet","cardMenuSheet","introSheet","topicSheet"):
                 passenger.evaluate("id=>openSheet(id)",sheet)
                 passenger.wait_for_timeout(400)
                 assert passenger.evaluate("document.documentElement.scrollWidth") == width
                 assert passenger.evaluate("()=>{const e=document.querySelector('.open .sheet-body');return e.scrollWidth<=e.clientWidth+1}"), (width,sheet)
             passenger.keyboard.press("Escape")
-            for screen in ("openSchedule()","openParcels()","nav('map')","nav('home')"):
+            for screen in ("openSchedule()","openParcels()","nav('map')",f"openTopic('{T}')","nav('home')"):
                 passenger.evaluate(screen);passenger.wait_for_timeout(300)
                 assert passenger.evaluate("document.documentElement.scrollWidth")==width,(width,screen)
         # A new passenger signs in by sharing the Telegram contact, with no admin involved.
@@ -395,8 +442,9 @@ with tempfile.TemporaryDirectory() as folder:
         # A passenger's own ad is visible right after publishing.
         fresh.click("#navCreate")
         assert fresh.text_content("#adSeatsLabel")=="Necha kishi"
-        for field,value in (("from","Ingichka"),("to","Toshkent"),("price","25,000")):
-            fresh.fill("#ad-"+field,value)
+        fresh.click("#adTopics [data-id='first-1']")
+        assert fresh.locator("#ad-phone").is_hidden()
+        fresh.fill("#ad-price","25,000")
         fresh.click("#sendAd")   # people count is missing
         fresh.wait_for_timeout(200)
         assert fresh.locator("#createAdSheet.open").count()==1
@@ -407,6 +455,22 @@ with tempfile.TemporaryDirectory() as folder:
         fresh.locator(".ad-done",has_text="E’lon joylandi").wait_for()
         fresh.locator("#cards .card",has_text="Toshkent").wait_for()
         assert "25 000" in fresh.inner_text("#cards") and "2 kishi" in fresh.inner_text("#cards")
+        # The owner changes the price, then deletes the ad.
+        fresh.click("#cards .action.edit")
+        fresh.fill("#ad-price","30 000")
+        fresh.click("#sendAd")
+        fresh.locator("#cards .card-price",has_text="30 000").wait_for()
+        fresh.evaluate("renderMyAds();openSheet('myAdsSheet')")
+        fresh.locator("#myAdsList .action.edit").wait_for()
+        shot(fresh,"my_ads")
+        fresh.once("dialog",lambda d:d.dismiss())
+        fresh.click("#myAdsList .action.remove")
+        assert len(db.list_ads())==2
+        fresh.once("dialog",lambda d:d.accept())
+        fresh.click("#myAdsList .action.remove")
+        fresh.locator("#myAdsList .empty").wait_for()
+        assert len(db.list_ads())==1
+        fresh.keyboard.press("Escape")
         # Switching to driver needs no approval and asks for the car details.
         fresh.evaluate("selectRole('driver')")
         assert fresh.evaluate("getProfile().role")=="driver"
@@ -428,6 +492,49 @@ with tempfile.TemporaryDirectory() as folder:
         with db.get_conn() as conn: conn.execute("DELETE FROM account_bindings WHERE telegram_id='7'")
         fresh.evaluate("loadAds()")
         fresh.locator("#contactShare").wait_for()
+        # An admin opens a price topic; there the publisher types the address and the price is fixed.
+        os.environ["ADMIN_TELEGRAM_IDS"]="2"
+        admin=page("driver","456")
+        admin.evaluate("nav('admin')")
+        admin.locator("#adminTopics .topic-row").nth(2).wait_for()
+        admin.click("button[onclick='openTopicEditor()']")
+        shot(admin,"topic_editor")
+        admin.click("#saveTopicBtn")   # no route yet
+        assert admin.locator("#topicSheet.open").count()==1
+        admin.click("#topKinds [data-kind=price]")
+        admin.fill("#top-price","50 000")
+        admin.locator("#topEmoji button",has_text="💎").click()
+        admin.click("#topColors .violet")
+        assert "50 000 so‘mlik" in admin.inner_text("#topPreview") and admin.locator("#topPreview .topic.violet").count()==1
+        shot(admin,"topic_editor_price")
+        admin.click("#saveTopicBtn")
+        admin.locator("#adminTopics .topic-row.violet",has_text="50 000").wait_for()
+        admin.evaluate("qs('adminTopics').scrollIntoView({block:'start'})")
+        shot(admin,"admin_topics")
+        admin.click("#navHome")
+        admin.locator("#priceTopicList .topic").click()
+        shot(admin,"topic_price")
+        admin.click("#navCreate")
+        assert admin.input_value("#ad-price")=="50 000" and not admin.locator("#ad-price").is_editable() and admin.input_value("#ad-from")==""
+        assert admin.locator("#adPrices").is_hidden()
+        admin.fill("#ad-from","Ingichka, bozor");admin.fill("#ad-to","Navoiy, vokzal")
+        shot(admin,"ad_form_price")
+        admin.click("#adSeats [data-n='3']")
+        admin.click("#sendAd")
+        admin.locator("#cards .card",has_text="Navoiy, vokzal").wait_for()
+        assert [a["price"] for a in db.list_ads() if a["to"]=="Navoiy, vokzal"]==["50000"]
+        # Renaming from the topic itself, then removing it: its ad stays reachable.
+        admin.click("#topicEdit")
+        admin.fill("#top-name","Tezkor 50")
+        admin.click("#saveTopicBtn")
+        admin.locator("#topicTitle",has_text="Tezkor 50").wait_for()
+        admin.evaluate("nav('admin')")
+        admin.once("dialog",lambda d:d.accept())
+        admin.locator("#adminTopics .topic-row",has_text="Tezkor 50").locator("[aria-label*='chirish']").click()
+        admin.wait_for_function("document.querySelectorAll('#adminTopics .topic-row').length===3")
+        admin.click("#navHome")
+        admin.locator("#topicList .topic",has_text="Boshqa e’lonlar").click()
+        admin.locator("#cards .card",has_text="Navoiy, vokzal").wait_for()
         assert not errors,errors
         print("SMART browser integration passed")
         browser.close()

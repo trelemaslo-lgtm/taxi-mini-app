@@ -27,7 +27,7 @@ Taxi AI, routing ETA, background tracking, payments, emergency-service integrati
 ## Tests
 From repo root (backend dependencies plus httpx and Playwright):
 - `python -m unittest discover -s backend -v`
-- `node --check frontend/app.js && node --check frontend/pro.js && node --check frontend/smart.js && node --check frontend/map.js && node --check frontend/home.js && node --check frontend/sw.js`
+- `node --check frontend/app.js && node --check frontend/pro.js && node --check frontend/smart.js && node --check frontend/map.js && node --check frontend/home.js && node --check frontend/topics.js && node --check frontend/sw.js`
 - `python tests/pro_browser.py` (Chromium; optional CHROMIUM_PATH)
 The browser test uses signed test Telegram init data, a real Flask test client and isolated SQLite, with simulated device GPS. It does not contact production or deliver actual alerts outside the test database. WebSocket authentication/routing is tested against the actual ASGI application. Map tiles and Telegram SDK networking are excluded.
 
@@ -41,3 +41,10 @@ The browser test uses signed test Telegram init data, a real Flask test client a
 ## Home, cards and map
 - `frontend/home.js`: home by role (passengers see drivers, drivers see open orders, parcels and today's trips), tiles, the menu behind the three dots on an ad, order steps, readable dates and the three-page guide shown on the first visit.
 - `frontend/map.js`: town names offered as buttons under route fields, and the map of ads. Leaflet is loaded when a map is first opened, with a second address as a fallback. An ad without coordinates is placed at the town it leaves from; ads whose town is unknown are counted and stay in the list.
+
+## Topics
+- `backend/topics.py`, `frontend/topics.js`: every ad belongs to a topic and is listed only inside it. An admin creates, renames and removes topics (name, emoji, colour) in the admin panel. A new database starts with Samarqand – Toshkent and back.
+- A "route" topic fixes the ad's route; a "price" topic fixes its price and the publisher types the address. The server enforces both.
+- Ads of a removed topic appear under "Boshqa e’lonlar" until they expire.
+- Owners edit and delete their ads. An edit names the free seats the owner saw, so it never overwrites a booking made meanwhile; people who booked are notified.
+- `contact_phone` is the number a driver wants to be called on. It is kept on the device for the next ad; the account's own number still identifies the owner.
