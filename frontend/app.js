@@ -285,7 +285,7 @@ const activityLoaders = {
 const ACTIVITY_EMPTY = {
   bookingsList: ["calendar", "Hali bron qilmagansiz", "Bron qilish", "openSheet('bookingSheet')"],
   driverCalendarList: ["calendar", "Band vaqtingiz yo‘q", "Qatnov qo‘shish", "openSchedule()"],
-  favoritesList: ["bookmark", "Saqlangan haydovchi yo‘q", "Haydovchilarni ko‘rish", "switchFeed('drivers');qs('cards').scrollIntoView({block:'center'})"],
+  favoritesList: ["bookmark", "Saqlangan haydovchi yo‘q", "Yo‘nalishlarni ko‘rish", "qs('topicList').scrollIntoView({block:'center'})"],
   notificationsList: ["bell", "Hozircha xabar yo‘q"], newsList: ["news", "Hozircha yangilik yo‘q"],
   ticketsList: ["headset", "Murojaat yubormagansiz", "Yordam so‘rash", "openSheet('supportSheet')"]
 };
@@ -297,6 +297,7 @@ async function showActivity(id, scroll = false){
   if(!driver && id === "driverCalendarList") id = "ordersList";
   select.value = id;
   for(const key of Object.keys(activityLoaders)) qs(key).hidden = key !== id;
+  if(scroll && document.body.dataset.screen !== "screen-home"){ setActiveNav("home"); showScreen("screen-home"); }
   if(scroll) qs("activity").scrollIntoView({behavior:"smooth", block:"start"});
   const list = qs(id);
   if(!list.children.length) list.innerHTML = '<div class="skeleton"></div>';
@@ -462,7 +463,7 @@ function showScreen(id){
   document.querySelectorAll(".screen").forEach(s=>s.classList.remove("active"));
   qs(id)?.classList.add("active");
   document.body.dataset.screen = id;
-  if(id === "screen-home") paintHome();
+  if(id === "screen-home"){ openTopicId = ""; paintHome(); }
   window.scrollTo({ top: 0, behavior: "instant" in window ? "instant" : "auto" });
   updateTelegramBackButton();
 }
@@ -515,6 +516,7 @@ window.nav = async (where)=>{
     adminRefresh();
     loadSmartAdmin();
     loadBot();
+    loadAdminTopics();
   }
 };
 
@@ -538,7 +540,7 @@ window.openSheet = id => {
   }
   playSfx("swipe");
   if(id === "bookingSheet") configureBooking();
-  if(id === "createAdSheet") prepareAdSeatPicker();
+  if(id === "createAdSheet") startAdForm();
   if(id === "placesSheet") loadPlaces();
   if(id === "radarSheet") loadRadar();
   paintPlaces[id]?.();
@@ -661,7 +663,7 @@ function updateTelegramBackButton(){
   try{
     const openSheetEl = document.querySelector('.sheet-wrap.open');
     const activeScreen = document.querySelector('.screen.active')?.id || '';
-    const needBack = !!openSheetEl || ["screen-map","screen-profile-view","screen-admin","screen-chat","screen-chats","screen-parcels","screen-schedule"].includes(activeScreen);
+    const needBack = !!openSheetEl || ["screen-topic","screen-map","screen-profile-view","screen-admin","screen-chat","screen-chats","screen-parcels","screen-schedule"].includes(activeScreen);
     if(needBack) Telegram.WebApp.BackButton.show();
     else Telegram.WebApp.BackButton.hide();
   }catch(e){}
@@ -1089,26 +1091,28 @@ async function loadAds(useNetwork=true){
   if(!cards) return;
 
   // skeleton only when we actually wait for the network
-  if(useNetwork && !cards.querySelector(".card")){
+  if(useNetwork && !currentAds){
     cards.innerHTML = `<div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div>`;
   }
 
   try{
     if(useNetwork){
       try{
-        const res = await apiFetch(API + "/api/ads");
+        const [res] = await Promise.all([apiFetch(API + "/api/ads"), loadTopics()]);
         if(!res.ok) throw new Error("ads_unavailable");
         const data = await res.json();
         if(!Array.isArray(data)) throw new Error("invalid_feed");
         currentAds = data;
         updateRadar(data);
       }catch(error){
-        if(!currentAds)throw error;
+        if(!currentAds || !TOPICS)throw error;
         toast("Saqlangan e’lonlar ko‘rsatilmoqda", true);
       }
     }
-    if(!currentAds) return;
-    let list = currentAds;
+    if(!currentAds || !TOPICS) return;
+    paintTopics();
+    if(!openTopicId) return;
+    let list = currentAds.filter(a => adTopicId(a) === openTopicId);
 
     // feed filter
     list = list.filter(a => (FEED_MODE==="drivers") ? a.role==="driver" : a.role==="client");
@@ -1149,7 +1153,7 @@ async function loadAds(useNetwork=true){
       cards.innerHTML = filtered
         ? emptyState("search", "Mos e’lon topilmadi", "Qidiruvni tozalash", "qs('searchInput').value='';resetFilter()")
         : workingAsDriver() ? emptyState("users", "Hozircha e’lon yo‘q", "E’lon berish", "openSheet('createAdSheet')")
-        : emptyState("car", "Hozircha e’lon yo‘q", "Taksi buyurtma qilish", "openSheet('createOrderSheet')");
+        : emptyState("car", "Hozircha e’lon yo‘q", "Taksi buyurtma qilish", "orderFromTopic()");
       return;
     }
 
@@ -1157,7 +1161,7 @@ async function loadAds(useNetwork=true){
     list.forEach(ad => frag.appendChild(renderCard(ad, geo)));
     cards.replaceChildren(frag);
   }catch(e){
-    cards.innerHTML = `<div class="card empty">${ICON("alert")}<div>E’lonlarni yuklab bo‘lmadi</div>
+    (openTopicId ? cards : qs("topicList")).innerHTML = `<div class="card empty">${ICON("alert")}<div>E’lonlarni yuklab bo‘lmadi</div>
       <button class="btn sm" onclick="loadAds()">${ICON("refresh")} Qayta urinish</button></div>`;
   }
 }
@@ -1248,7 +1252,7 @@ function renderCard(ad, geo){
   };
   card.querySelector(".action.call").onclick = event => {
     event.stopPropagation();
-    callPhone(ad.phone, ad.name);
+    callPhone(ad.contact_phone || ad.phone, ad.name);
   };
   card.querySelector(".action.msg").onclick = event => {
     event.stopPropagation();
@@ -1258,6 +1262,7 @@ function renderCard(ad, geo){
     event.stopPropagation();
     openCardMenu(ad);
   };
+  if(isMine(ad)) card.querySelector(".card-actions").replaceWith(ownAdButtons(ad));
   card.onclick = ()=> openAdDetail(ad);
   return card;
 }
@@ -1270,8 +1275,9 @@ function openAdDetail(ad){
   card.onclick = null;
   card.classList.remove("clickable");
   card.querySelector(".card-info").insertAdjacentHTML("beforeend", `<div class="badge">${ICON("eye")}${escapeHtml(String(ad.views ?? 0))}</div>`);
-  card.querySelector(".action.msg").addEventListener("click", () => closeSheet("detailSheet"));
+  card.querySelector(".action.msg")?.addEventListener("click", () => closeSheet("detailSheet"));
   body.replaceChildren(card);
+  if(isMine(ad)) return openSheet("detailSheet");
   const driver = ad.role === "driver";
   const action = document.createElement("button");
   action.className = "btn primary full lg";
@@ -1314,7 +1320,11 @@ function parsePrice(value){
 const AD_TYPES = { now: "Hozir", "20": "20 daqiqada", fill: "Odam to‘lsa" };
 // The ticket on top of the form shows the ad as it is being filled in.
 function paintAdForm(){
-  const driver = getProfile()?.role === "driver";
+  const driver = adRole() === "driver";
+  qs("adSheetTitle").textContent = adEditing ? "E’lonni tahrirlash" : "Yangi e’lon";
+  qs("sendAdText").textContent = adEditing ? "Saqlash" : "E’lon berish";
+  qs("adHint").textContent = adEditing ? "E’lon muddati uzaymaydi. Bron qilganlarga o‘zgarish haqida xabar boradi." : "E’lon 60 daqiqadan so‘ng avtomatik o‘chadi.";
+  qs("adPhoneField").hidden = !driver;
   const type = qs("ad-type").value, seats = Number(qs("ad-seats").value), price = parsePrice(qs("ad-price").value);
   qs("tkFrom").textContent = qs("ad-from").value.trim() || "Qayerdan";
   qs("tkTo").textContent = qs("ad-to").value.trim() || "Qayerga";
@@ -1359,6 +1369,10 @@ function celebrateAd(from, to){
   setTimeout(() => el.remove(), 2000);
 }
 const AD_ERRORS = {
+  topic_required: "Mavzu yopilgan. Boshqasini tanlang.",
+  invalid_contact_phone: "Telefon raqamini to‘liq yozing, masalan +998 90 123 45 67",
+  seats_changed: "Bu orada joy bron qilindi. E’lonni qayta oching.",
+  not_found: "E’lon muddati tugagan yoki o‘chirilgan",
   driver_approval_required: "Admin bu hisobda haydovchi rolini yopgan",
   phone_approval_required: "Hisobni qayta tasdiqlang. E’lon matni saqlanib turadi.",
   identity_mismatch: "Profil raqami hisobga mos emas. Ilovani qayta oching.",
@@ -1372,6 +1386,8 @@ window.publishAd = async ()=>{
     return;
   }
 
+  const editing = adEditing, driver = adRole() === "driver", topic = adTopic;
+  if(!topic) return toast("Avval mavzuni tanlang", true);
   const from = qs("ad-from")?.value.trim();
   const to = qs("ad-to")?.value.trim();
   const type = qs("ad-type")?.value;
@@ -1387,8 +1403,14 @@ window.publishAd = async ()=>{
   if(from.toLowerCase() === to.toLowerCase()) return toast("Qayerdan va qayerga bir xil bo‘lmasin", true);
   if(!price) return toast("Narxni butun son bilan yozing, masalan 25000", true);
   const seatsNum = Number(seats);
-  if(!Number.isInteger(seatsNum) || seatsNum < 1 || seatsNum > 4){
-    return toast(profile.role === "driver" ? "Bo‘sh joy sonini kiriting: 1 dan 4 gacha" : "Necha kishi ekanini kiriting: 1 dan 4 gacha", true);
+  const stillFull = editing && Number(editing.seats) === 0 && seatsNum === 0; // every seat is booked
+  if(!stillFull && (!Number.isInteger(seatsNum) || seatsNum < 1 || seatsNum > 4)){
+    return toast(driver ? "Bo‘sh joy sonini kiriting: 1 dan 4 gacha" : "Necha kishi ekanini kiriting: 1 dan 4 gacha", true);
+  }
+  const contact = driver ? qs("ad-phone").value.trim() : "";
+  if(driver && contact !== profile.phone && contact.replace(/\D/g, "").length < 9){
+    qs("ad-phone").focus();
+    return toast(AD_ERRORS.invalid_contact_phone, true);
   }
   const submit = qs("sendAd");
   if(submit.disabled) return;
@@ -1407,33 +1429,41 @@ window.publishAd = async ()=>{
     photo: profile.photo || "",
     from, to, type,
     price: String(price), seats: seatsNum,
-    seat_layout: qs("seatLayoutEnabled").checked && profile.role === "driver" ? selectedAdSeats() : null,
+    topic_id: topic, contact_phone: contact,
+    seat_layout: qs("seatLayoutEnabled").checked && driver ? selectedAdSeats() : null,
     comment,
     lat: geo?.lat || null,
     lng: geo?.lng || null,
+    before: editing ? { seats:editing.seats, seat_layout:editing.seat_layout } : undefined,
   };
 
   try{
-    const r = await apiFetch(API + "/api/ads", {
-      method:"POST",
+    const r = await apiFetch(API + "/api/ads" + (editing ? "/" + encodeURIComponent(editing.id) : ""), {
+      method: editing ? "PATCH" : "POST",
       headers:{ "Content-Type":"application/json" },
       body: JSON.stringify(payload)
     });
     const j = await r.json().catch(()=>({}));
-    if(!r.ok) return toast(AD_ERRORS[j.error] || "E’lon joylanmadi. Ma’lumotlarni tekshirib, qayta urining.", true);
+    if(!r.ok){
+      if(["seats_changed","not_found"].includes(j.error)){ submit.disabled = false; closeSheet("createAdSheet"); }
+      if(j.error !== "invalid_contact_phone") Promise.all([loadAds(), renderMyAds()]).then(()=>{ if(!findTopic(adTopic)) setAdTopic(""); });
+      return toast(AD_ERRORS[j.error] || `E’lon ${editing ? "saqlanmadi" : "joylanmadi"}. Ma’lumotlarni tekshirib, qayta urining.`, true);
+    }
 
     closeSheet("createAdSheet");
     rememberPlaces(from, to);
+    if(driver) writePreference("adPhone", contact);
+    clearAdForm();
+    if(editing){
+      toast("E’lon yangilandi");
+      playSfx("publish");
+      closeSheet("detailSheet");
+      return void await Promise.all([loadAds(), renderMyAds()]);
+    }
     celebrateAd(from, to);
-    qs("ad-from").value="";
-    qs("ad-to").value="";
-    qs("ad-price").value="";
-    qs("ad-seats").value="";
-    qs("seatLayoutEnabled").checked=false;
-    prepareAdSeatPicker();
-    qs("ad-comment").value="";
-    // show the tab the new ad is in, otherwise passengers never saw their own ad
-    switchFeed(profile.role === "driver" ? "drivers" : "clients");
+    // show the topic and the tab the new ad is in, otherwise passengers never saw their own ad
+    setFeed(driver ? "drivers" : "clients");
+    openTopic(topic);
     loadAds();
     renderMyAds();
   }catch(e){
@@ -1473,6 +1503,7 @@ async function renderMyAds(){
           <div class="badge">${ICON("eye")}${escapeHtml(String(ad.views||0))}</div>
         </div>
       `;
+      div.append(ownAdButtons(ad));
       el.appendChild(div);
     });
   }catch(e){
@@ -2512,7 +2543,7 @@ document.addEventListener("DOMContentLoaded", async ()=>{
           closeSheet(opened.id);
           return;
         }
-        if(document.querySelector('#screen-map.active')) return nav('home');
+        if(document.querySelector('#screen-topic.active,#screen-map.active')) return nav('home');
         if(document.querySelector('#screen-profile-view.active')) return nav('home');
         if(document.querySelector('#screen-admin.active')) return nav('home');
         if(document.querySelector('#screen-chat.active')) return closeChat();
@@ -2548,6 +2579,7 @@ document.addEventListener("DOMContentLoaded", async ()=>{
   initSmart();
   initTravel();
   initHome();
+  initTopics();
   await startAuthenticatedApp();
 
 });
@@ -2561,6 +2593,12 @@ function futureTime(value){
 
 function fillRoute(trip, prefix = "ord"){
   if(qs(prefix === "ad" ? "sendAd" : "sendOrder").disabled) return toast("Avvalgi so‘rov yuborilmoqda");
+  if(prefix === "ad"){
+    openSheet("createAdSheet");
+    if(findTopic(trip.topic_id)) setAdTopic(trip.topic_id);
+    if(findTopic(adTopic)?.kind === "price"){ qs("ad-from").value = trip.from; qs("ad-to").value = trip.to; paintAdForm(); }
+    return;
+  }
   qs(prefix+"-from").value = trip.from || "";
   qs(prefix+"-to").value = trip.to || "";
   if(prefix === "ord"){
@@ -2569,7 +2607,7 @@ function fillRoute(trip, prefix = "ord"){
     qs("ord-price").value = trip.desired_price || "";
     qs("ord-time").value = "";
   }
-  openSheet(prefix === "ad" ? "createAdSheet" : "createOrderSheet");
+  openSheet("createOrderSheet");
 }
 
 function initRideTools(){
@@ -2588,7 +2626,7 @@ function initRideTools(){
     sheet.setAttribute("aria-modal", "true");
     sheet.setAttribute("aria-label", sheet.querySelector(".sheet-head-title").textContent);
   });
-  for(const prefix of ["ord","ad","par","sch"]){
+  for(const prefix of ["ord","ad","par","sch","top"]){
     const from = qs(prefix+"-from"), to = qs(prefix+"-to");
     const swap = document.createElement("button");
     swap.className = "swap-route";
@@ -2597,6 +2635,7 @@ function initRideTools(){
     swap.onclick = () => {
       [from.value,to.value] = [to.value,from.value];
       if(prefix === "ad") paintAdForm();
+      if(prefix === "top") paintTopicEditor();
       if(!calmMotion.matches) swap.animate?.({ rotate: ["0deg", "180deg"] }, { duration: 380, easing: "cubic-bezier(.34,1.4,.5,1)" });
       playSfx("swap");
       triggerHaptic("light");

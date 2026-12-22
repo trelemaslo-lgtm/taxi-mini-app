@@ -48,6 +48,7 @@
     </symbol>
     <symbol id="i-home" viewBox="0 0 24 24"><path d="M3.5 10.5 12 3.5l8.5 7"/><path d="M5.5 9v10.5a1 1 0 0 0 1 1H10v-6h4v6h3.5a1 1 0 0 0 1-1V9"/></symbol>
     <symbol id="i-dots" viewBox="0 0 24 24"><path stroke-width="3" d="M5.5 12h.01M12 12h.01M18.5 12h.01"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20l1-4.500L16 4.500a2.100 2.100 0 0 1 3 0l.5.5a2.100 2.100 0 0 1 0 3L8.500 19z"/><path d="m14 6.500 3.500 3.500"/></symbol>
     <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
     <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="1.5"/><path d="M12 2.500v3M12 18.500v3M2.500 12h3M18.500 12h3"/></symbol>
     <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
@@ -262,28 +263,15 @@
           <div id="homeTrips" class="card home-block"></div>
         </div>
 
-        <div class="segmented" role="tablist">
-          <button aria-selected="true" id="tabDrivers" class="tab active" onclick="switchFeed('drivers')" role="tab">
-            <svg class="i"><use href="#i-car"/></svg> Haydovchilar
-          </button>
-          <button aria-selected="false" id="tabClients" class="tab" onclick="switchFeed('clients')" role="tab">
-            <svg class="i"><use href="#i-users"/></svg> Yo‘lovchilar
-          </button>
-        </div>
-        <div class="searchbar">
+        <div class="topics-title"><h2 class="section-title">Yo‘nalishlar</h2></div>
+        <div class="searchbar" id="topicSearchBar" hidden>
           <svg class="i"><use href="#i-search"/></svg>
-          <input id="searchInput" aria-label="E’lonlarni qidirish" type="search" placeholder="Yo‘nalish yoki ism" enterkeyhint="search" />
-          <button class="search-filter" onclick="openSheet('filterSheet')" aria-label="Filtr"><svg class="i"><use href="#i-filter"/></svg></button>
+          <input id="topicSearch" aria-label="Yo‘nalishlarni qidirish" type="search" placeholder="Shahar yoki narx" enterkeyhint="search" />
         </div>
-        <div class="feed-chips">
-          <button class="chip" id="sortLine" onclick="toggleSort()"><svg class="i"><use href="#i-sort"/></svg><span>Vaqt</span></button>
-          <button class="chip" id="geoLine" onclick="openSheet('geoSheet')"><svg class="i"><use href="#i-pin"/></svg><span>Geo: o‘chiq</span></button>
-        </div>
-
-        <div id="cards" class="cards">
-          <div class="skeleton"></div>
-          <div class="skeleton"></div>
-          <div class="skeleton"></div>
+        <div id="topicList" class="topics"><div class="skeleton"></div><div class="skeleton"></div></div>
+        <div id="priceTopics" hidden>
+          <div class="topics-title"><h2 class="section-title">Narx bo‘yicha</h2></div>
+          <div id="priceTopicList" class="topics"></div>
         </div>
 
         <div id="activity" class="activity-head">
@@ -307,6 +295,38 @@
         <div id="favoritesList" class="cards small-cards"></div>
         <div id="notificationsList" class="cards small-cards"></div>
         <div id="ticketsList" class="cards small-cards"></div>
+      </section>
+
+      <!-- SCREEN: ONE TOPIC -->
+      <section id="screen-topic" class="screen">
+        <div id="topicHead" class="topic-head">
+          <button class="icon-btn" onclick="nav('home')" aria-label="Orqaga"><svg class="i"><use href="#i-chev-l"/></svg></button>
+          <div id="topicTitle"></div>
+          <button class="icon-btn" id="topicEdit" onclick="openTopicEditor(openTopicId)" aria-label="Mavzuni tahrirlash" hidden><svg class="i"><use href="#i-edit"/></svg></button>
+        </div>
+        <div class="segmented" role="tablist">
+          <button aria-selected="true" id="tabDrivers" class="tab active" onclick="switchFeed('drivers')" role="tab">
+            <svg class="i"><use href="#i-car"/></svg> Haydovchilar <i id="tabDriversCount"></i>
+          </button>
+          <button aria-selected="false" id="tabClients" class="tab" onclick="switchFeed('clients')" role="tab">
+            <svg class="i"><use href="#i-users"/></svg> Yo‘lovchilar <i id="tabClientsCount"></i>
+          </button>
+        </div>
+        <div class="searchbar">
+          <svg class="i"><use href="#i-search"/></svg>
+          <input id="searchInput" aria-label="E’lonlarni qidirish" type="search" placeholder="Ism, mashina yoki manzil" enterkeyhint="search" />
+          <button class="search-filter" onclick="openSheet('filterSheet')" aria-label="Filtr"><svg class="i"><use href="#i-filter"/></svg></button>
+        </div>
+        <div class="feed-chips">
+          <button class="chip" id="sortLine" onclick="toggleSort()"><svg class="i"><use href="#i-sort"/></svg><span>Vaqt</span></button>
+          <button class="chip" id="geoLine" onclick="openSheet('geoSheet')"><svg class="i"><use href="#i-pin"/></svg><span>Geo: o‘chiq</span></button>
+        </div>
+
+        <div id="cards" class="cards">
+          <div class="skeleton"></div>
+          <div class="skeleton"></div>
+          <div class="skeleton"></div>
+        </div>
       </section>
 
       <!-- SCREEN: MAP -->
@@ -474,6 +494,11 @@
           <button class="icon-btn" onclick="adminRefresh()" aria-label="Yangilash"><svg class="i"><use href="#i-refresh"/></svg></button>
         </div>
 
+        <div class="panel">
+          <div class="panel-head"><div class="strong"><svg class="i inline"><use href="#i-route"/></svg> Mavzular</div></div>
+          <div id="adminTopics"></div>
+          <button class="btn primary full" onclick="openTopicEditor()"><svg class="i"><use href="#i-plus"/></svg> Mavzu ochish</button>
+        </div>
         <div class="panel smart-admin"><div class="panel-head"><h2 class="section-title">Hisoblar va xavfsizlik</h2><button class="icon-btn" onclick="loadSmartAdmin()" aria-label="Yangilash"><svg class="i"><use href="#i-refresh"/></svg></button></div>
           <div id="adminBindings"></div><div id="adminSafety"></div>
         </div>
@@ -602,7 +627,7 @@
     <div class="bottom-sheet" onclick="event.stopPropagation()">
       <div class="sheet-grip"></div>
       <div class="sheet-head">
-        <div class="sheet-head-title">Yangi e’lon</div>
+        <div class="sheet-head-title" id="adSheetTitle">Yangi e’lon</div>
         <button class="icon-btn" onclick="closeSheet('createAdSheet')" aria-label="Yopish"><svg class="i"><use href="#i-x"/></svg></button>
       </div>
 
@@ -611,6 +636,12 @@
           <div class="ad-ticket-top"><span id="tkFrom">Qayerdan</span><div class="ad-lane"><svg class="ad-car" viewBox="0 0 48 24" aria-hidden="true"><path d="M3 17v-4c0-2 1-3 3-3.300l6-.9L18 4c1-1 2-1.500 3.500-1.500H30c1.500 0 2.500.5 3.500 1.500l5 5 4 .8c2 .4 3 1.500 3 3.500V17z" fill="currentColor"/><path d="m16 9 4-3.800c.4-.4.8-.5 1.300-.5H24V9zm10-4.300h3.700c.7 0 1.200.2 1.700.7L35 9h-9z" fill="#ffe08a"/><g fill="#13262f" stroke="#ffe08a" stroke-width="2"><circle cx="13" cy="18" r="4"/><circle cx="36" cy="18" r="4"/></g></svg></div><span id="tkTo">Qayerga</span></div>
           <div class="ad-ticket-foot"><span id="tkInfo"></span><strong id="tkPrice">Narx</strong></div>
         </div>
+        <div class="field">
+          <span id="adTopicLabel">Mavzu</span>
+          <div id="adTopics" role="group" aria-labelledby="adTopicLabel"></div>
+        </div>
+        <div id="adDetails" class="form-grid" hidden>
+        <div id="adRoute" class="form-grid">
         <div class="route-input">
           <label class="field">
             <span><i class="dot a"></i>Qayerdan</span>
@@ -620,6 +651,7 @@
             <span><i class="dot b"></i>Qayerga</span>
             <input id="ad-to" placeholder="Kattaqo‘rg‘on" />
           </label>
+        </div>
         </div>
 
         <div class="field">
@@ -632,7 +664,7 @@
           <input type="hidden" id="ad-type" value="now">
         </div>
 
-        <div class="field">
+        <div class="field" id="adPriceField">
           <label class="ad-label" for="ad-price">Narx (so‘m)</label>
           <div class="ad-price">
             <button class="ad-opt" data-step="-1000" aria-label="1000 so‘m kamaytirish">−</button>
@@ -658,15 +690,22 @@
           <input type="hidden" id="ad-seats">
         </div>
 
+        <label class="field" id="adPhoneField">
+          <span>Telefon raqamingiz</span>
+          <input id="ad-phone" type="tel" inputmode="tel" autocomplete="tel" maxlength="25" placeholder="+998 90 123 45 67" />
+          <small>Yo‘lovchilar shu raqamga qo‘ng‘iroq qiladi. Keyingi e’lon uchun saqlanadi.</small>
+        </label>
+
         <label class="field">
           <span>Izoh</span>
           <input id="ad-comment" placeholder="Masalan: yukxona bo‘sh" />
         </label>
 
         <div id="adSeatPicker" hidden><label class="seat-enable"><input id="seatLayoutEnabled" type="checkbox"> Aniq bo‘sh o‘rindiqlarni belgilash (4 joyli avtomobil)</label><div id="adSeatMap"></div></div>
-        <p class="hint"><svg class="i inline"><use href="#i-clock"/></svg> E’lon 60 daqiqadan so‘ng avtomatik o‘chadi.</p>
+        <p class="hint"><svg class="i inline"><use href="#i-clock"/></svg> <span id="adHint">E’lon 60 daqiqadan so‘ng avtomatik o‘chadi.</span></p>
+        </div>
       </div>
-      <div class="ad-foot"><button class="btn primary lg full" id="sendAd" onclick="publishAd()"><svg class="i"><use href="#i-send"/></svg> E’lon berish</button></div>
+      <div class="ad-foot"><button class="btn primary lg full" id="sendAd" onclick="publishAd()"><svg class="i"><use href="#i-send"/></svg> <span id="sendAdText">E’lon berish</span></button></div>
     </div>
   </div>
 
@@ -1034,6 +1073,34 @@
       <div class="sheet-body"><div class="tiles more" id="moreTiles"></div></div>
     </div>
   </div>
+  <div id="topicSheet" class="sheet-wrap" onclick="sheetOutside(event,'topicSheet')">
+    <div class="bottom-sheet">
+      <div class="sheet-grip"></div>
+      <div class="sheet-head">
+        <div class="sheet-head-title" id="topicSheetTitle">Yangi mavzu</div>
+        <button class="icon-btn" onclick="closeSheet('topicSheet')" aria-label="Yopish"><svg class="i"><use href="#i-x"/></svg></button>
+      </div>
+      <div class="sheet-body form-grid">
+        <div id="topPreview" aria-hidden="true"></div>
+        <div class="ad-opts two" id="topKinds" role="group" aria-label="Mavzu turi">
+          <button class="ad-opt" data-kind="route"><svg class="i"><use href="#i-route"/></svg>Yo‘nalish</button>
+          <button class="ad-opt" data-kind="price"><svg class="i"><use href="#i-cash"/></svg>Narx bo‘yicha</button>
+        </div>
+        <div id="topRoute" class="form-grid">
+          <div class="route-input">
+            <label class="field"><span><i class="dot a"></i>Qayerdan</span><input id="top-from" maxlength="60" placeholder="Samarqand" /></label>
+            <label class="field"><span><i class="dot b"></i>Qayerga</span><input id="top-to" maxlength="60" placeholder="Toshkent" /></label>
+          </div>
+        </div>
+        <label class="field" id="topPrice"><span>Narx (so‘m)</span><input id="top-price" inputmode="numeric" placeholder="25 000" /><small>Shu mavzudagi hamma e’lon shu narxda bo‘ladi, manzilni e’lon beruvchi yozadi.</small></label>
+        <label class="field"><span>Nomi</span><input id="top-name" maxlength="40" placeholder="Bo‘sh qoldirsangiz, o‘zi yoziladi" /></label>
+        <div class="field"><span id="topEmojiLabel">Emoji</span><div class="emoji-grid" id="topEmoji" role="group" aria-labelledby="topEmojiLabel"></div>
+          <input id="top-emoji" maxlength="16" aria-label="Boshqa emoji" placeholder="Boshqa emoji yozish" /></div>
+        <div class="field"><span id="topColorLabel">Rang</span><div class="color-row" id="topColors" role="group" aria-labelledby="topColorLabel"></div></div>
+        <button class="btn primary lg full" id="saveTopicBtn" onclick="saveTopic()"><svg class="i"><use href="#i-check"/></svg> Saqlash</button>
+      </div>
+    </div>
+  </div>
   <div id="cardMenuSheet" class="sheet-wrap" onclick="sheetOutside(event,'cardMenuSheet')">
     <div class="bottom-sheet">
       <div class="sheet-grip"></div>
@@ -1062,6 +1129,7 @@
   <script defer src="./travel.js"></script>
   <script defer src="./map.js"></script>
   <script defer src="./home.js"></script>
+  <script defer src="./topics.js"></script>
   <script defer src="./motion.js"></script>
 </body>
 </html>

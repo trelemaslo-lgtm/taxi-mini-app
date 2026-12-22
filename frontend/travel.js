@@ -54,7 +54,12 @@ window.sendParcel = async ()=>{
   if(!v("item")) return toast("Nima yuborayotganingizni yozing", true);
   if(!v("name") || v("phone").replace(/\D/g, "").length < 7) return toast("Qabul qiluvchi ismi va telefonini kiriting", true);
   if(v("price") && !price) return toast("Narxni tekshiring", true);
-  if(!qs("par-consent").checked) return toast("Qabul qiluvchi roziligini belgilang", true);
+  if(!qs("par-consent").checked){
+    const row = qs("par-consent").parentNode;
+    row.scrollIntoView({ block:"center" });
+    if(!calmMotion.matches) row.animate?.({ transform:["none","translateX(-6px)","translateX(6px)","none"] }, { duration:320 });
+    return toast("Qabul qiluvchi roziligini belgilang", true);
+  }
   button.disabled = true;
   try{
     const file = qs("par-photo").files[0];

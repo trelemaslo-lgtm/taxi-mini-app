@@ -41,7 +41,7 @@ let adSeats=new Set();
 let bookingSeats=null, bookingPrice=null;
 function selectedAdSeats(){return [...adSeats];}
 function prepareAdSeatPicker(){
-  const driver=getProfile()?.role==="driver";
+  const driver=adRole()==="driver";
   qs("adSeatPicker").hidden=!driver;
   qs("adSeatsLabel").textContent=driver?"Bo‘sh joy":"Necha kishi";
   const enabled=driver && qs("seatLayoutEnabled").checked;
@@ -227,7 +227,7 @@ function initPro(){
   };
   window.addEventListener("online",()=>{if(getProfile()){loadAds();loadOrders();}scheduleChatReconnect();});
   setInterval(()=>{
-    if(document.visibilityState==="visible" && document.body.dataset.screen==="screen-home" && navigator.onLine && getProfile()){
+    if(document.visibilityState==="visible" && ["screen-home","screen-topic"].includes(document.body.dataset.screen) && navigator.onLine && getProfile()){
       loadAds();
       // Do not replace interactive inputs in an active orders list while typing.
       if(qs("activitySelect").value!=="ordersList"){
