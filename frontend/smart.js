@@ -147,6 +147,7 @@ async function searchSmartMatch(){
     const r=await apiFetch(API+"/api/smart/match?"+q);
     const j=await r.json();
     if(!r.ok)throw Error();
+    rememberPlaces(q.get("from").trim(),q.get("to").trim());
     host.replaceChildren();
     for(const ad of j.ads){
       const card=document.createElement("button");
@@ -155,15 +156,16 @@ async function searchSmartMatch(){
       card.onclick=()=>openAdDetail(ad);
       host.append(card);
     }
-    if(!j.ads.length)host.textContent="Mos e’lon topilmadi";
+    if(!j.ads.length)host.innerHTML=emptyState("search","Hozir mos e’lon yo‘q. Buyurtma bering, haydovchilarning o‘zi taklif yuboradi.");
   }catch{host.textContent="Qidiruv amalga oshmadi. Manzil va qiymatlarni tekshiring.";}
 }
 let smartOrder=null,smartIsDriver=false,smartPoll=null,smartMap=null,smartMarker=null;
-let gpsWatch=null,gpsEpoch=0,gpsLast=0,locationQueue=Promise.resolve();
+let gpsWatch=null,gpsEpoch=0,gpsLast=0,smartLocation=null,smartFollow=true,locationQueue=Promise.resolve();
 async function openSmartRide(id,isDriver){
   if(smartOrder!==id)await stopSmartGPS();
   smartOrder=id;
   smartIsDriver=!!isDriver;
+  smartFollow=true;
   qs("smartStatus").textContent="Yuklanmoqda…";
   qs("smartPin").replaceChildren();
   qs("smartDetails").textContent="";
@@ -177,6 +179,7 @@ async function openSmartRide(id,isDriver){
 }
 function renderLocation(loc){
   const label=qs("gpsMessage"),mapBox=qs("smartMap");
+  smartLocation=loc;
   if(!loc){
     label.textContent=gpsWatch!==null?"Joylashuv olinmoqda yoki ulanish kutilmoqda…":"Haydovchi joylashuvi ulashilmagan yoki eskirgan";
     mapBox.hidden=true;
@@ -184,18 +187,20 @@ function renderLocation(loc){
     return;
   }
   label.textContent="Oxirgi GPS: "+new Date(loc.updated_at*1000).toLocaleTimeString()+" · ±"+Math.round(loc.accuracy)+" m";
-  if(!window.L){label.textContent+=" · "+loc.lat.toFixed(5)+", "+loc.lng.toFixed(5);return;}
-  mapBox.hidden=false;
-  try{
+  loadLeaflet().then(()=>{
+    if(smartLocation!==loc)return;
+    const at=[loc.lat,loc.lng];
+    mapBox.hidden=false;
     if(!smartMap){
-      smartMap=L.map(mapBox,{zoomControl:true}).setView([loc.lat,loc.lng],15);
-      L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{attribution:"© OpenStreetMap contributors",maxZoom:19}).addTo(smartMap);
+      smartMap=newMap(mapBox,at,15);
+      L.control.zoom({position:"bottomright"}).addTo(smartMap);
+      smartMap.on("dragstart",()=>{smartFollow=false;}); // the user is looking around
     }
     smartMap.invalidateSize();
-    if(smartMarker)smartMarker.setLatLng([loc.lat,loc.lng]);
-    else smartMarker=L.marker([loc.lat,loc.lng]).addTo(smartMap);
-    smartMap.setView([loc.lat,loc.lng],smartMap.getZoom());
-  }catch{mapBox.hidden=true;label.textContent+=" · "+loc.lat.toFixed(5)+", "+loc.lng.toFixed(5);}
+    if(smartMarker)smartMarker.setLatLng(at);
+    else smartMarker=L.marker(at,{icon:mapPin("driver",ICON("car"))}).addTo(smartMap);
+    if(smartFollow)smartMap.panTo(at);
+  }).catch(()=>{mapBox.hidden=true;label.textContent+=" · "+loc.lat.toFixed(5)+", "+loc.lng.toFixed(5);});
 }
 async function refreshSmartRide(initial){
   if(!qs("smartRideSheet").classList.contains("open"))return;
@@ -338,8 +343,7 @@ function initSmart(){
       const n=await apiFetch(API+"/api/notifications?user_phone="+encodeURIComponent(p.phone));
       if(n.ok&&getProfile()?.phone===p.phone){
         const data=await n.json(), unread=(data.notifications||[]).filter(x=>!x.read).length;
-        const button=document.querySelector(".quick[onclick*=notificationsList]");
-        if(button){button.dataset.unread=String(unread);button.classList.toggle("has-unread",unread>0);}
+        document.querySelectorAll(".notes-unread").forEach(b=>{b.dataset.unread=String(unread);b.classList.toggle("has-unread",unread>0);});
       }
     }catch{}
   },15000);

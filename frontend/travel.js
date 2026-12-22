@@ -39,7 +39,7 @@ window.loadParcels = async ()=>{
     if(!r.ok) throw Error();
     const { parcels } = await r.json();
     if(ask !== parcelsAsked) return;
-    if(!parcels.length) return list.innerHTML = emptyState("box", "Hozircha posilka yo‘q");
+    if(!parcels.length) return list.innerHTML = emptyState("box", "Hozircha posilka yo‘q", "Posilka yuborish", "openSheet('parcelSheet')");
     list.replaceChildren(...parcels.map(o => orderCard(o, p, role)));
   }catch(e){ if(ask === parcelsAsked) list.innerHTML = emptyState("alert", "Posilkalar yuklanmadi"); }
 };
@@ -63,6 +63,7 @@ window.sendParcel = async ()=>{
       recipient_name:v("name"), recipient_phone:v("phone"), consent:true, price:price || "", note:v("note") });
     if(!r.ok) throw Error();
     closeSheet("parcelSheet");
+    rememberPlaces(v("from"), v("to"));
     for(const id of ["from","to","time","item","name","phone","price","note","photo"]) qs("par-" + id).value = "";
     qs("par-consent").checked = false;
     qs("par-photo").dispatchEvent(new Event("change", { bubbles:true }));
@@ -111,7 +112,8 @@ function paintSchedule(){
   const day = weekday(new Date(Date.now() + shownDay*864e5)), now = new Date().toTimeString().slice(0,5);
   const q = plainText(qs("scheduleSearch").value.trim()), list = qs("scheduleList"), routes = new Map();
   const rows = timetable.filter(s => s.days.includes(day) && plainText(s.from + " " + s.to).includes(q));
-  if(!rows.length) return list.innerHTML = emptyState("calendar", q ? "Bu yo‘nalishda qatnov topilmadi" : workingAsDriver() ? "Bu kunga qatnov yo‘q. Birinchi bo‘lib qo‘shing!" : "Bu kunga qatnov yo‘q");
+  if(!rows.length) return list.innerHTML = emptyState("calendar", q ? "Bu yo‘nalishda qatnov topilmadi" : "Bu kunga qatnov yo‘q",
+    ...(workingAsDriver() ? ["Qatnov qo‘shish", "openSheet('scheduleSheet')"] : ["Taksi buyurtma qilish", "openSheet('createOrderSheet')"]));
   for(const s of rows){
     const key = plainText(s.from + ">" + s.to);
     if(!routes.has(key)) routes.set(key, []);
@@ -170,6 +172,7 @@ window.saveSchedule = async ()=>{
     if(r.status === 409) return toast("Ko‘pi bilan 10 ta qatnov qo‘shish mumkin", true);
     if(!r.ok) throw Error();
     closeSheet("scheduleSheet");
+    rememberPlaces(from, to);
     playSfx("ok");
     toast("Qatnov jadvalga qo‘shildi");
     await loadSchedule();

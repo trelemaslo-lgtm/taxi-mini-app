@@ -66,16 +66,4 @@ document.addEventListener("click", e => {
     [...star.parentNode.children].slice(0, [...star.parentNode.children].indexOf(star)+1).forEach((s, i) =>
       s.firstElementChild.animate?.({ transform:["scale(1)", "scale(1.45) rotate(14deg)", "none"] }, { duration:420, delay:i*45, easing:EASE_SPRING }));
   }
-  const like = e.target.closest(".action.more,.tool[aria-label=Saqlash]");
-  if(like){
-    like.firstElementChild.animate?.({ transform:["scale(1)", "scale(1.5) rotate(-12deg)", "none"] }, { duration:440, easing:EASE_SPRING });
-    for(let i = 0; i < 7; i++){
-      const dot = document.createElement("i");
-      dot.className = "spark-dot";
-      like.append(dot);
-      const angle = i/7*Math.PI*2;
-      dot.animate({ transform:["translate(0,0) scale(1)", `translate(${Math.cos(angle)*30}px,${Math.sin(angle)*30}px) scale(0)`] }, { duration:520, easing:EASE_OUT })
-        .onfinish = ()=> dot.remove();
-    }
-  }
 });

@@ -10,10 +10,6 @@
   <!-- Telegram Mini App SDK -->
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
 
-  <!-- Leaflet (Map) -->
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-
   <link rel="stylesheet" href="./style.css" />
 </head>
 
@@ -51,6 +47,9 @@
       </g>
     </symbol>
     <symbol id="i-home" viewBox="0 0 24 24"><path d="M3.5 10.5 12 3.5l8.5 7"/><path d="M5.5 9v10.5a1 1 0 0 0 1 1H10v-6h4v6h3.5a1 1 0 0 0 1-1V9"/></symbol>
+    <symbol id="i-dots" viewBox="0 0 24 24"><path stroke-width="3" d="M5.5 12h.01M12 12h.01M18.5 12h.01"/></symbol>
+    <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+    <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="1.5"/><path d="M12 2.500v3M12 18.500v3M2.500 12h3M18.500 12h3"/></symbol>
     <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
     <symbol id="i-map" viewBox="0 0 24 24"><path d="M9 4.5 3.5 6.8v12.7L9 17.2l6 2.3 5.5-2.3V4.5L15 6.8z"/><path d="M9 4.5v12.7M15 6.8v12.7"/></symbol>
     <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4.5 20.5c0-3.9 3.4-6.3 7.5-6.3s7.5 2.4 7.5 6.3"/></symbol>
@@ -249,18 +248,18 @@
       <!-- SCREEN: HOME / FEED -->
       <section id="screen-home" class="screen">
 
-        <div class="hero">
-          <div class="trip-banner">
-            <svg aria-hidden="true" viewBox="0 0 360 166"><use href="#taxi-scene"/></svg>
-            <div class="hero-hello">Salom, <span id="heroName">do‘st</span></div>
-            <div class="hero-title">Bugun qayerga?</div>
-          </div>
+        <button class="where" onclick="openWhere()">
+          <span class="where-ico"><svg class="i"><use href="#i-search"/></svg></span>
+          <span class="where-text"><small>Salom, <span id="heroName">do‘st</span></small><b id="whereText">Qayerga borasiz?</b></span>
+          <svg class="i"><use href="#i-chev-r"/></svg>
+        </button>
+        <div class="tiles" id="homeTiles"></div>
+        <div id="tripIsland" class="trip-island" hidden></div>
 
-          <div class="searchbar">
-            <svg class="i"><use href="#i-search"/></svg>
-            <input id="searchInput" aria-label="E’lonlarni qidirish" type="search" placeholder="Yo‘nalish yoki ism" enterkeyhint="search" />
-            <button class="search-filter" onclick="openSheet('filterSheet')" aria-label="Filtr"><svg class="i"><use href="#i-filter"/></svg></button>
-          </div>
+        <div id="driverHome" hidden>
+          <div id="homeOrders" class="card home-block"></div>
+          <div id="homeParcels" class="card home-block"></div>
+          <div id="homeTrips" class="card home-block"></div>
         </div>
 
         <div class="segmented" role="tablist">
@@ -271,32 +270,14 @@
             <svg class="i"><use href="#i-users"/></svg> Yo‘lovchilar
           </button>
         </div>
-
-        <div class="quick-scroll">
-          <button class="quick" onclick="openSheet('createOrderSheet')"><span class="q-ico accent"><svg class="i"><use href="#i-box"/></svg></span>Buyurtma</button>
-          <button class="quick" onclick="openSheet('bookingSheet')"><span class="q-ico blue"><svg class="i"><use href="#i-calendar"/></svg></span>Bron</button>
-          <button class="quick" onclick="showActivity('ordersList',true)"><span class="q-ico green"><svg class="i"><use href="#i-route"/></svg></span>Safarlarim</button>
-          <button class="quick" onclick="showActivity('topDrivers',true)"><span class="q-ico amber"><svg class="i"><use href="#i-trophy"/></svg></span>Top</button>
-          <button class="quick" onclick="showActivity('newsList',true)"><span class="q-ico violet"><svg class="i"><use href="#i-news"/></svg></span>Yangilik</button>
-          <button class="quick" onclick="showActivity('favoritesList',true)"><span class="q-ico pink"><svg class="i"><use href="#i-bookmark"/></svg></span>Saqlangan</button>
-          <button class="quick" onclick="showActivity('notificationsList',true)"><span class="q-ico teal"><svg class="i"><use href="#i-bell"/></svg></span>Xabarlar</button>
-          <button class="quick" onclick="openSheet('supportSheet')"><span class="q-ico slate"><svg class="i"><use href="#i-headset"/></svg></span>Yordam</button>
+        <div class="searchbar">
+          <svg class="i"><use href="#i-search"/></svg>
+          <input id="searchInput" aria-label="E’lonlarni qidirish" type="search" placeholder="Yo‘nalish yoki ism" enterkeyhint="search" />
+          <button class="search-filter" onclick="openSheet('filterSheet')" aria-label="Filtr"><svg class="i"><use href="#i-filter"/></svg></button>
         </div>
-
-        <div id="tripIsland" class="trip-island" hidden></div>
-        <button class="smart-match-tile" onclick="openSheet('matchSheet')"><span class="q-ico teal"><svg class="i"><use href="#i-route"/></svg></span><span><b>Smart Match</b><small>Manzil, joy va narx bo‘yicha</small></span><svg class="i"><use href="#i-chev-r"/></svg></button>
-        <div class="pro-tools">
-          <button class="pro-tile" onclick="openSchedule()"><svg class="i"><use href="#i-calendar"/></svg><span>Jadval<small>Qatnovlar soati</small></span></button>
-          <button class="pro-tile" onclick="openParcels()"><svg class="i"><use href="#i-box"/></svg><span>Posilka<small>Yuk yuborish</small></span></button>
-          <button class="pro-tile" onclick="openSheet('placesSheet')"><svg class="i"><use href="#i-pin"/></svg><span>Manzillarim<small>Uy va ish</small></span></button>
-          <button class="pro-tile" onclick="openSheet('radarSheet')"><svg class="i"><use href="#i-search"/></svg><span>Narx radari<small>Yo‘nalishni kuzatish</small></span></button>
-        </div>
-        <div class="feed-header">
-          <div class="section-title">E’lonlar</div>
-          <div class="feed-chips">
-            <button class="chip" id="geoLine" onclick="openSheet('geoSheet')"><svg class="i"><use href="#i-pin"/></svg><span>Geo: o‘chiq</span></button>
-            <button class="chip" id="sortLine" onclick="toggleSort()"><svg class="i"><use href="#i-sort"/></svg><span>Vaqt</span></button>
-          </div>
+        <div class="feed-chips">
+          <button class="chip" id="sortLine" onclick="toggleSort()"><svg class="i"><use href="#i-sort"/></svg><span>Vaqt</span></button>
+          <button class="chip" id="geoLine" onclick="openSheet('geoSheet')"><svg class="i"><use href="#i-pin"/></svg><span>Geo: o‘chiq</span></button>
         </div>
 
         <div id="cards" class="cards">
@@ -332,16 +313,21 @@
       <section id="screen-map" class="screen">
         <div class="map-wrap">
           <div id="mapBox" class="map-box"></div>
-
-          <div class="map-panel">
-            <div class="map-panel-row">
-              <div>
-                <div class="strong">Yaqin atrofdagi e’lonlar</div>
-                <div class="muted small">Radius: <b><span id="radiusVal">5</span> km</b></div>
-              </div>
-              <button class="icon-btn accent" onclick="loadMapAds()" aria-label="Yangilash"><svg class="i"><use href="#i-refresh"/></svg></button>
+          <div class="map-top">
+            <div class="map-kinds" id="mapKinds" role="group" aria-label="E’lon turi">
+              <button data-kind="all" aria-pressed="true" onclick="setMapKind('all')">Hammasi</button>
+              <button data-kind="driver" aria-pressed="false" onclick="setMapKind('driver')">Haydovchi</button>
+              <button data-kind="client" aria-pressed="false" onclick="setMapKind('client')">Yo‘lovchi</button>
             </div>
-            <input id="radiusSlider" class="range" type="range" min="1" max="30" value="5" />
+            <button class="map-chip" id="mapRadius" aria-pressed="false" aria-label="Masofani o‘zgartirish" onclick="nextMapRadius()"></button>
+          </div>
+          <div class="map-low">
+            <div class="map-side">
+              <button onclick="mapZoom(1)" aria-label="Yaqinlashtirish"><svg class="i"><use href="#i-plus"/></svg></button>
+              <button onclick="mapZoom(-1)" aria-label="Uzoqlashtirish"><svg class="i"><use href="#i-minus"/></svg></button>
+              <button id="mapLocate" onclick="locateMe()" aria-label="Mening joylashuvim"><svg class="i"><use href="#i-target"/></svg></button>
+            </div>
+            <div id="mapCards" class="map-cards"></div>
           </div>
         </div>
       </section>
@@ -601,7 +587,7 @@
   <!-- ============== SHEETS ============== -->
 
   <!-- CREATE AD -->
-<div id="placesSheet" class="sheet-wrap" onclick="sheetOutside(event,'placesSheet')"><div class="bottom-sheet"><div class="sheet-grip"></div><div class="sheet-head"><div class="sheet-head-title">Saqlangan manzillar</div><button class="icon-btn" onclick="closeSheet('placesSheet')" aria-label="Yopish"><svg class="i"><use href="#i-x"/></svg></button></div><div class="sheet-body form-grid"><label class="field"><span>Uy</span><input id="savedHome" placeholder="Ingichka"></label><label class="field"><span>Ish</span><input id="savedWork" placeholder="Kattaqo‘rg‘on"></label><button class="btn primary" onclick="savePlaces()">Saqlash</button><button class="btn" onclick="usePlaces(false)">Uy → Ish</button><button class="btn" onclick="usePlaces(true)">Ish → Uy</button><p class="hint">Faqat shu qurilmada saqlanadi.</p></div></div></div><div id="radarSheet" class="sheet-wrap" onclick="sheetOutside(event,'radarSheet')"><div class="bottom-sheet"><div class="sheet-grip"></div><div class="sheet-head"><div class="sheet-head-title">Narx radari</div><button class="icon-btn" onclick="closeSheet('radarSheet')" aria-label="Yopish"><svg class="i"><use href="#i-x"/></svg></button></div><div class="sheet-body form-grid"><label class="field"><span>Qayerdan</span><input id="radarFrom"></label><label class="field"><span>Qayerga</span><input id="radarTo"></label><label class="field"><span>Maksimal narx</span><input type="number" min="1" id="radarPrice"></label><button class="btn primary" onclick="saveRadar()">Kuzatish</button><button class="btn" onclick="clearRadar()">Kuzatishni to‘xtatish</button><div id="radarResults"></div><p class="hint">Ilova ochiq bo‘lganda, e’lonlar yangilanganda ishlaydi.</p></div></div></div><div id="matchSheet" class="sheet-wrap" onclick="sheetOutside(event,'matchSheet')"><div class="bottom-sheet"><div class="sheet-grip"></div><div class="sheet-head"><div class="sheet-head-title">Smart Match</div><button class="icon-btn" onclick="closeSheet('matchSheet')" aria-label="Yopish"><svg class="i"><use href="#i-x"/></svg></button></div><div class="sheet-body form-grid"><label class="field"><span>Qayerdan</span><input id="matchFrom"></label><label class="field"><span>Qayerga</span><input id="matchTo"></label><div class="row2"><label class="field"><span>Joy</span><input id="matchSeats" type="number" value="1" min="1" max="6"></label><label class="field"><span>Maks. narx</span><input id="matchPrice" type="number" min="1" placeholder="25000"></label></div><button class="btn primary full" onclick="searchSmartMatch()">Mos e’lonlarni topish</button><div id="matchResults"></div></div></div></div><div id="smartRideSheet" class="sheet-wrap" onclick="sheetOutside(event,'smartRideSheet')"><div class="bottom-sheet"><div class="sheet-grip"></div><div class="sheet-head"><div class="sheet-head-title">Safar markazi</div><button class="icon-btn" onclick="closeSheet('smartRideSheet')" aria-label="Yopish"><svg class="i"><use href="#i-x"/></svg></button></div><div class="sheet-body form-grid"><div id="smartStatus" class="smart-status">Yuklanmoqda…</div><div id="smartDetails"></div><div id="smartPin"></div><div id="smartGps" class="gps-card" hidden><div id="gpsMessage">Joylashuv ulashilmagan</div><div id="smartMap" hidden></div><button class="btn full" id="gpsToggle" onclick="toggleSmartGPS()" hidden>Joylashuvni ulashish</button><p class="hint">Faqat shu safar ishtirokchilariga. Ilova yopilganda uzatilmaydi.</p></div><div id="smartSOS" hidden><label class="field"><span>Yordam xabari</span><textarea maxlength="500" id="sosMessage" placeholder="Nima bo‘ldi?"></textarea></label><button class="btn danger full" onclick="sendSafetyAlert()">Yordam so‘rovi</button><p class="hint">Bu ilova ichidagi xabar. Favqulodda vaziyatda mahalliy tezkor yordam xizmatiga bevosita qo‘ng‘iroq qiling. Admin xabarni darhol ko‘rishi kafolatlanmaydi.</p></div></div></div></div>  <div id="detailSheet" class="sheet-wrap" onclick="sheetOutside(event,'detailSheet')">
+<div id="placesSheet" class="sheet-wrap" onclick="sheetOutside(event,'placesSheet')"><div class="bottom-sheet"><div class="sheet-grip"></div><div class="sheet-head"><div class="sheet-head-title">Saqlangan manzillar</div><button class="icon-btn" onclick="closeSheet('placesSheet')" aria-label="Yopish"><svg class="i"><use href="#i-x"/></svg></button></div><div class="sheet-body form-grid"><label class="field"><span>Uy</span><input id="savedHome" placeholder="Ingichka"></label><label class="field"><span>Ish</span><input id="savedWork" placeholder="Kattaqo‘rg‘on"></label><button class="btn primary" onclick="savePlaces()">Saqlash</button><button class="btn" onclick="usePlaces(false)">Uy → Ish</button><button class="btn" onclick="usePlaces(true)">Ish → Uy</button><p class="hint">Faqat shu qurilmada saqlanadi.</p></div></div></div><div id="radarSheet" class="sheet-wrap" onclick="sheetOutside(event,'radarSheet')"><div class="bottom-sheet"><div class="sheet-grip"></div><div class="sheet-head"><div class="sheet-head-title">Narx radari</div><button class="icon-btn" onclick="closeSheet('radarSheet')" aria-label="Yopish"><svg class="i"><use href="#i-x"/></svg></button></div><div class="sheet-body form-grid"><label class="field"><span>Qayerdan</span><input id="radarFrom"></label><label class="field"><span>Qayerga</span><input id="radarTo"></label><label class="field"><span>Maksimal narx</span><input type="number" min="1" id="radarPrice"></label><button class="btn primary" onclick="saveRadar()">Kuzatish</button><button class="btn" onclick="clearRadar()">Kuzatishni to‘xtatish</button><div id="radarResults"></div><p class="hint">Ilova ochiq bo‘lganda, e’lonlar yangilanganda ishlaydi.</p></div></div></div><div id="matchSheet" class="sheet-wrap" onclick="sheetOutside(event,'matchSheet')"><div class="bottom-sheet"><div class="sheet-grip"></div><div class="sheet-head"><div class="sheet-head-title">Qayerga borasiz?</div><button class="icon-btn" onclick="closeSheet('matchSheet')" aria-label="Yopish"><svg class="i"><use href="#i-x"/></svg></button></div><div class="sheet-body form-grid"><label class="field"><span>Qayerdan</span><input id="matchFrom"></label><label class="field"><span>Qayerga</span><input id="matchTo"></label><div class="row2"><label class="field"><span>Joy</span><input id="matchSeats" type="number" value="1" min="1" max="6"></label><label class="field"><span>Maks. narx</span><input id="matchPrice" type="number" min="1" placeholder="25000"></label></div><button class="btn primary full" onclick="searchSmartMatch()"><svg class="i"><use href="#i-search"/></svg> Mos e’lonlarni topish</button><button class="btn full" onclick="orderFromMatch()"><svg class="i"><use href="#i-car"/></svg> Taksi buyurtma qilish</button><div id="matchResults"></div></div></div></div><div id="smartRideSheet" class="sheet-wrap" onclick="sheetOutside(event,'smartRideSheet')"><div class="bottom-sheet"><div class="sheet-grip"></div><div class="sheet-head"><div class="sheet-head-title">Safar markazi</div><button class="icon-btn" onclick="closeSheet('smartRideSheet')" aria-label="Yopish"><svg class="i"><use href="#i-x"/></svg></button></div><div class="sheet-body form-grid"><div id="smartStatus" class="smart-status">Yuklanmoqda…</div><div id="smartDetails"></div><div id="smartPin"></div><div id="smartGps" class="gps-card" hidden><div id="gpsMessage">Joylashuv ulashilmagan</div><div id="smartMap" hidden></div><button class="btn full" id="gpsToggle" onclick="toggleSmartGPS()" hidden>Joylashuvni ulashish</button><p class="hint">Faqat shu safar ishtirokchilariga. Ilova yopilganda uzatilmaydi.</p></div><div id="smartSOS" hidden><label class="field"><span>Yordam xabari</span><textarea maxlength="500" id="sosMessage" placeholder="Nima bo‘ldi?"></textarea></label><button class="btn danger full" onclick="sendSafetyAlert()">Yordam so‘rovi</button><p class="hint">Bu ilova ichidagi xabar. Favqulodda vaziyatda mahalliy tezkor yordam xizmatiga bevosita qo‘ng‘iroq qiling. Admin xabarni darhol ko‘rishi kafolatlanmaydi.</p></div></div></div></div>  <div id="detailSheet" class="sheet-wrap" onclick="sheetOutside(event,'detailSheet')">
     <div class="bottom-sheet">
       <div class="sheet-grip"></div>
       <div class="sheet-head">
@@ -702,7 +688,7 @@
           </button>
           <div class="list-row">
             <span class="row-ico teal"><svg class="i"><use href="#i-spark"/></svg></span>
-            <span class="row-text">Liquid Glass</span>
+            <span class="row-text">Shisha effekti</span>
             <label class="switch"><input id="glassToggle" aria-label="Liquid Glass" type="checkbox" /><span class="slider"></span></label>
           </div>
           <div class="list-row">
@@ -1038,12 +1024,44 @@
       </div>
     </div>
   </div>
+  <div id="moreSheet" class="sheet-wrap" onclick="sheetOutside(event,'moreSheet')">
+    <div class="bottom-sheet">
+      <div class="sheet-grip"></div>
+      <div class="sheet-head">
+        <div class="sheet-head-title">Barcha bo‘limlar</div>
+        <button class="icon-btn" onclick="closeSheet('moreSheet')" aria-label="Yopish"><svg class="i"><use href="#i-x"/></svg></button>
+      </div>
+      <div class="sheet-body"><div class="tiles more" id="moreTiles"></div></div>
+    </div>
+  </div>
+  <div id="cardMenuSheet" class="sheet-wrap" onclick="sheetOutside(event,'cardMenuSheet')">
+    <div class="bottom-sheet">
+      <div class="sheet-grip"></div>
+      <div class="sheet-head">
+        <div class="sheet-head-title">E’lon</div>
+        <button class="icon-btn" onclick="closeSheet('cardMenuSheet')" aria-label="Yopish"><svg class="i"><use href="#i-x"/></svg></button>
+      </div>
+      <div class="sheet-body"><div class="list-group flat" id="cardMenu"></div></div>
+    </div>
+  </div>
+  <div id="introSheet" class="sheet-wrap" onclick="sheetOutside(event,'introSheet')">
+    <div class="bottom-sheet">
+      <div class="sheet-grip"></div>
+      <div class="sheet-head">
+        <div class="sheet-head-title">Ingichka Taksi</div>
+        <button class="icon-btn" onclick="closeSheet('introSheet')" aria-label="Yopish"><svg class="i"><use href="#i-x"/></svg></button>
+      </div>
+      <div class="sheet-body"><div class="intro-slides" id="introSlides"><div class="intro-slide"><svg viewBox="0 0 360 166" aria-hidden="true"><use href="#taxi-scene"/></svg><h2>Taksi toping</h2><p>“Qayerga borasiz?” tugmasini bosing, manzilni tanlang. Haydovchilar narx taklif qiladi, siz ma’qulini tanlaysiz.</p></div><div class="intro-slide"><svg viewBox="0 0 360 166" aria-hidden="true"><rect width="360" height="166" fill="#cfeae6"/><circle cx="84" cy="58" r="34" fill="#f2fbf9"/><path fill="#8cc4bc" d="M0 118q90-40 180-12t180-14v74H0z"/><path fill="#17444a" d="M0 140h360v26H0z"/><g stroke="#102d37" stroke-width="3" stroke-linejoin="round"><path fill="#e0a45c" d="M124 66l56-20 56 20v64l-56 18-56-18z"/><path fill="#f0c080" d="M124 66l56 18 56-18-56-20z"/><path fill="none" d="M180 84v64"/><path fill="#ffc328" d="M144 59l56 19v18l12-4V74l-56-19z"/></g></svg><h2>Posilka yuboring</h2><p>Rasm va hajmini kiriting. Yo‘li to‘g‘ri kelgan haydovchi olib boradi.</p></div><div class="intro-slide"><svg viewBox="0 0 360 166" aria-hidden="true"><rect width="360" height="166" fill="#d9e2ff"/><path fill="#a9bbf3" d="M0 124q100-36 200-8t160-16v66H0z"/><path fill="#24356b" d="M0 142h360v24H0z"/><g stroke="#1b2550" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"><rect x="112" y="34" width="136" height="110" rx="14" fill="#fff"/><path fill="#3d7bff" d="M126 34h108a14 14 0 0 1 14 14v14H112V48a14 14 0 0 1 14-14z"/><path fill="none" d="M142 26v16M218 26v16"/><path fill="none" stroke="#a9bbf3" stroke-width="7" d="M130 82h22M170 82h22M210 82h20M130 104h22M130 126h22"/><circle cx="204" cy="116" r="25" fill="#ffc328"/><path fill="none" d="M204 101v15l10 8"/></g></svg><h2>Jadvalni ko‘ring</h2><p>Har kungi qatnovlar soati va narxi oldindan ko‘rinadi. Haydovchiga bir bosishda qo‘ng‘iroq qilasiz.</p></div></div><div class="intro-dots" id="introDots" aria-hidden="true"><i class="on"></i><i></i><i></i></div><button class="btn primary lg full" id="introNext" onclick="nextIntro()">Keyingi</button></div>
+    </div>
+  </div>
 
   <script defer src="./app.js"></script>
   <script defer src="./pro.js"></script>
   <script defer src="./smart.js"></script>
   <script defer src="./social.js"></script>
   <script defer src="./travel.js"></script>
+  <script defer src="./map.js"></script>
+  <script defer src="./home.js"></script>
   <script defer src="./motion.js"></script>
 </body>
 </html>

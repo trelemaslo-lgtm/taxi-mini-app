@@ -36,10 +36,6 @@ const FEED_CACHE_KEY = "feed_cache_v1";
 let TG_AUTH = null;
 let TG_UI = { expanded: false, fullscreen: false };
 
-// Map state
-let map = null;
-let markersLayer = null;
-
 // Sounds
 let SFX_ENABLED = localStorage.getItem("sfx") !== "0";
 let HAPTIC_ENABLED = localStorage.getItem("haptic") !== "0";
@@ -267,8 +263,9 @@ function ICON(name, cls=""){
 function listTitle(icon, text){
   return `<div class="list-title">${ICON(icon)}${escapeHtml(text)}</div>`;
 }
-function emptyState(icon, text){
-  return `<div class="card empty">${ICON(icon)}<div>${escapeHtml(text)}</div></div>`;
+// `run` is our own code for the button that leads out of an empty list, never user text.
+function emptyState(icon, text, action="", run=""){
+  return `<div class="card empty">${ICON(icon)}<div>${escapeHtml(text)}</div>${action ? `<button class="btn" onclick="${run}">${action}</button>` : ""}</div>`;
 }
 // Old messages carry leading emojis; the toast now shows its own icon.
 function stripEmoji(s){
@@ -285,6 +282,14 @@ const activityLoaders = {
   notificationsList: () => loadNotifications(), ticketsList: () => loadSupportTickets()
 };
 
+const ACTIVITY_EMPTY = {
+  bookingsList: ["calendar", "Hali bron qilmagansiz", "Bron qilish", "openSheet('bookingSheet')"],
+  driverCalendarList: ["calendar", "Band vaqtingiz yo‘q", "Qatnov qo‘shish", "openSchedule()"],
+  favoritesList: ["bookmark", "Saqlangan haydovchi yo‘q", "Haydovchilarni ko‘rish", "switchFeed('drivers');qs('cards').scrollIntoView({block:'center'})"],
+  notificationsList: ["bell", "Hozircha xabar yo‘q"], newsList: ["news", "Hozircha yangilik yo‘q"],
+  ticketsList: ["headset", "Murojaat yubormagansiz", "Yordam so‘rash", "openSheet('supportSheet')"]
+};
+
 async function showActivity(id, scroll = false){
   const select = qs("activitySelect");
   const driver = getProfile()?.role === "driver";
@@ -296,7 +301,7 @@ async function showActivity(id, scroll = false){
   const list = qs(id);
   if(!list.children.length) list.innerHTML = '<div class="skeleton"></div>';
   await activityLoaders[id]();
-  if(!list.children.length) list.innerHTML = emptyState("notificationsList" === id ? "bell" : "route", "Bu bo‘lim hozircha bo‘sh");
+  if(!list.children.length) list.innerHTML = emptyState(...(ACTIVITY_EMPTY[id] || ["route", "Bu bo‘lim hozircha bo‘sh"]));
 }
 
 function activityError(el){
@@ -457,6 +462,7 @@ function showScreen(id){
   document.querySelectorAll(".screen").forEach(s=>s.classList.remove("active"));
   qs(id)?.classList.add("active");
   document.body.dataset.screen = id;
+  if(id === "screen-home") paintHome();
   window.scrollTo({ top: 0, behavior: "instant" in window ? "instant" : "auto" });
   updateTelegramBackButton();
 }
@@ -486,7 +492,12 @@ window.nav = async (where)=>{
   if(where==="home"){
     setActiveNav("home");
     showScreen("screen-home");
-    await Promise.all([loadAds(), showActivity(qs("activitySelect").value)]);
+    if(!localStorage.getItem("introSeen") && !document.querySelector(".sheet-wrap.open")){
+      localStorage.setItem("introSeen", "1");
+      openIntro();
+    }
+    const shown = qs("activitySelect").value;
+    await Promise.all([loadAds(), showActivity(shown), workingAsDriver() && loadDriverTrips(), workingAsDriver() && shown !== "ordersList" && loadOrders()]);
   }
   if(where==="profile"){
     setActiveNav("profile");
@@ -530,6 +541,7 @@ window.openSheet = id => {
   if(id === "createAdSheet") prepareAdSeatPicker();
   if(id === "placesSheet") loadPlaces();
   if(id === "radarSheet") loadRadar();
+  paintPlaces[id]?.();
   sheet.classList.add("open");
   qs("app").inert = true;
   document.body.classList.add("modal-open");
@@ -897,7 +909,8 @@ function distanceKm(lat1, lon1, lat2, lon2){
 }
 
 let geoRequest = 0;
-window.updateLocationNow = ()=>{
+// Resolves to true once the location is known.
+window.updateLocationNow = ()=> new Promise(done => {
   const request = ++geoRequest;
   const toggle = qs("geoToggle");
   const geoStatus = qs("geoStatus");
@@ -906,12 +919,12 @@ window.updateLocationNow = ()=>{
   if(!navigator.geolocation){
     toggle.checked = !!getGeo();
     if(geoStatus) geoStatus.textContent = "Qurilma geolokatsiyani qo‘llamaydi";
-    return;
+    return done(false);
   }
 
   navigator.geolocation.getCurrentPosition(
     (pos)=>{
-      if(request !== geoRequest) return;
+      if(request !== geoRequest) return done(false);
       SORT_MODE = "distance";
       updateSortLine();
       saveGeo(pos.coords.latitude, pos.coords.longitude);
@@ -923,18 +936,20 @@ window.updateLocationNow = ()=>{
       if(geoStatus){
         geoStatus.textContent = `Joylashuv aniqlandi · ${pos.coords.latitude.toFixed(4)}, ${pos.coords.longitude.toFixed(4)}`;
       }
+      done(true);
     },
     (err)=>{
-      if(request !== geoRequest) return;
+      if(request !== geoRequest) return done(false);
       toggle.checked = !!getGeo();
       if(geoStatus) geoStatus.textContent = err && err.code === 1
         ? "Ruxsat berilmadi. Telegram sozlamalarida joylashuvga ruxsat bering."
         : "Joylashuvni aniqlab bo‘lmadi";
       triggerHaptic("error");
+      done(false);
     },
     { enableHighAccuracy:true, timeout:10000, maximumAge: 60000 }
   );
-};
+});
 
 function updateGeoLine(){
   const geoLine = qs("geoLine");
@@ -1001,13 +1016,16 @@ function initToggles(){
 }
 
 // =================== FEED SWITCH ===================
-window.switchFeed = async (mode)=>{
-  if(FEED_MODE === mode) return;
+function setFeed(mode){
   FEED_MODE = mode;
   qs("tabDrivers").setAttribute("aria-selected", String(mode==="drivers"));
   qs("tabClients").setAttribute("aria-selected", String(mode==="clients"));
   qs("tabDrivers")?.classList.toggle("active", mode==="drivers");
   qs("tabClients")?.classList.toggle("active", mode==="clients");
+}
+window.switchFeed = async (mode)=>{
+  if(FEED_MODE === mode) return;
+  setFeed(mode);
   triggerHaptic("light");
   // instant: re-filter what we already have, no network round-trip
   await loadAds(false);
@@ -1129,8 +1147,9 @@ async function loadAds(useNetwork=true){
     if(list.length===0){
       const filtered = q || FILTER.priceMax != null || FILTER.seatsMin != null;
       cards.innerHTML = filtered
-        ? emptyState("search", "Mos e’lon topilmadi. Qidiruv yoki filtrni o‘zgartiring.")
-        : emptyState(FEED_MODE==="drivers" ? "car" : "users", "Hozircha e’lonlar yo‘q. Birinchi bo‘lib e’lon bering!");
+        ? emptyState("search", "Mos e’lon topilmadi", "Qidiruvni tozalash", "qs('searchInput').value='';resetFilter()")
+        : workingAsDriver() ? emptyState("users", "Hozircha e’lon yo‘q", "E’lon berish", "openSheet('createAdSheet')")
+        : emptyState("car", "Hozircha e’lon yo‘q", "Taksi buyurtma qilish", "openSheet('createOrderSheet')");
       return;
     }
 
@@ -1186,13 +1205,12 @@ function renderCard(ad, geo){
     ? [escapeHtml(ad.carBrand || ""), ad.carNumber ? `<span class="plate">${escapeHtml(ad.carNumber)}</span>` : ""].filter(Boolean).join(" ")
     : "Yo‘lovchi";
   const price = moneyPretty(ad.price ?? "");
-  const id = escapeJs(ad.id), phone = escapeJs(ad.phone);
 
   card.innerHTML = `
     <div class="card-head">
       <div class="card-left">
         <button class="card-avatar" aria-label="Profilni ko‘rish" ${avatarStyle}>${ad.photo ? "" : ICON(isDriver ? "car" : "user")}</button>
-        <div style="min-width:0;">
+        <div class="card-who">
           <div class="card-name">${escapeHtml(ad.name || "—")} ${ad.verified?'<span class="verified-mark" title="Admin tasdiqlagan">✓</span>':""}</div>
           <div class="card-sub">${sub}</div>
         </div>
@@ -1204,17 +1222,15 @@ function renderCard(ad, geo){
     </div>
 
     <div class="route-line">
-      <div class="route-stop a">${escapeHtml(ad.from || "—")}</div>
-      <div class="route-stop b">${escapeHtml(ad.to || "—")}</div>
+      <span class="route-stop">${escapeHtml(ad.from || "—")}</span>${ICON("arrow-r")}<span class="route-stop">${escapeHtml(ad.to || "—")}</span>
     </div>
 
     <div class="card-info">
       ${isDriver || ad.ratings_count ? `<div class="badge">${ICON("star")}${ratingText(ad)}</div>` : ""}
-      <div class="badge ${ad.type==="now" ? "hot" : ""}">${ICON(typeIcon)}${escapeHtml(typeLabel)}</div>
+      <div class="badge ${ad.type==="now" ? "ok" : ""}">${ICON(typeIcon)}${escapeHtml(typeLabel)}</div>
       <div class="badge">${ICON("seat")}${escapeHtml(String(ad.seats ?? 0))} ${isDriver ? "joy" : "kishi"}</div>
       ${dist ? `<div class="badge">${ICON("pin")}${dist}</div>` : ""}
-      <div class="badge">${ICON("eye")}${escapeHtml(String(ad.views ?? 0))}</div>
-      ${ad.created_at ? `<div class="badge">${escapeHtml(timeAgo(ad.created_at))}</div>` : ""}
+      ${ad.created_at ? `<span class="card-when">${escapeHtml(timeAgo(ad.created_at))}</span>` : ""}
     </div>
 
     ${ad.comment ? `<div class="card-note">${escapeHtml(ad.comment)}</div>` : ""}
@@ -1222,15 +1238,7 @@ function renderCard(ad, geo){
     <div class="card-actions">
       <button class="action call">${ICON("phone")} Qo‘ng‘iroq</button>
       <button class="action msg">${ICON("chat")} Yozish</button>
-      <button class="action more" aria-label="Like" onclick="event.stopPropagation(); likeDriver('${id}')">${ICON("like")}</button>
-    </div>
-
-    <div class="card-tools">
-      <button class="tool" aria-label="Saqlash" onclick="event.stopPropagation(); toggleFavorite('${phone}')">${ICON("bookmark")}</button>
-      <button class="tool" aria-label="Bron" data-book>${ICON("calendar")}</button>
-      <button class="tool" aria-label="Yo‘nalish" onclick="event.stopPropagation(); openMapDirections(${hasGeo ? lat : "null"}, ${hasGeo ? lng : "null"}, '${escapeJs(ad.from||"")}', '${escapeJs(ad.to||"")}')">${ICON("nav")}</button>
-      <button class="tool" aria-label="Ulashish" onclick="event.stopPropagation(); quickShareAd('${id}','${escapeJs(ad.from||"")}','${escapeJs(ad.to||"")}')">${ICON("share")}</button>
-      <button class="tool" aria-label="Shikoyat" onclick="event.stopPropagation(); reportAd('${id}')">${ICON("flag")}</button>
+      <button class="action more" aria-label="Boshqa amallar">${ICON("dots")}</button>
     </div>
   `;
 
@@ -1246,11 +1254,10 @@ function renderCard(ad, geo){
     event.stopPropagation();
     openChat(ad.phone, ad.name, ad.photo);
   };
-  card.querySelector("[data-book]").onclick = event => {
+  card.querySelector(".action.more").onclick = event => {
     event.stopPropagation();
-    prefillBooking(ad);
+    openCardMenu(ad);
   };
-  if(!isDriver) card.querySelectorAll(".action.more, [data-book], [aria-label=Saqlash]").forEach(el => el.remove());
   card.onclick = ()=> openAdDetail(ad);
   return card;
 }
@@ -1262,7 +1269,7 @@ function openAdDetail(ad){
   const card = renderCard(ad, getGeo());
   card.onclick = null;
   card.classList.remove("clickable");
-  card.querySelector(".card-tools").remove();
+  card.querySelector(".card-info").insertAdjacentHTML("beforeend", `<div class="badge">${ICON("eye")}${escapeHtml(String(ad.views ?? 0))}</div>`);
   card.querySelector(".action.msg").addEventListener("click", () => closeSheet("detailSheet"));
   body.replaceChildren(card);
   const driver = ad.role === "driver";
@@ -1296,82 +1303,6 @@ async function likeDriver(adId){
 }
 
 // =================== CALL / CHAT OPEN ===================
-// =================== MAP ULTRA ===================
-function initMap(){
-  const el = qs("mapBox");
-  if(!el) return;
-  if(map) return;
-
-  if(!window.L){
-    el.innerHTML = emptyState("map", "Xarita yuklanmadi. Internetni tekshirib, ilovani qayta oching.");
-    return;
-  }
-  el.replaceChildren();
-  map = L.map("mapBox", { zoomControl:false, attributionControl:true }).setView([41.3, 69.2], 11);
-  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom:19, attribution:"© OpenStreetMap" }).addTo(map);
-  markersLayer = L.layerGroup().addTo(map);
-
-  const slider = qs("radiusSlider");
-  const radiusVal = qs("radiusVal");
-  if(slider && radiusVal){
-    slider.oninput = ()=> { radiusVal.innerText = slider.value; };
-    slider.onchange = ()=> { triggerHaptic("light"); loadMapAds(); };
-  }
-}
-
-function mapPin(kind){
-  const color = kind === "me" ? "#3D7BFF" : kind === "client" ? "#22C27A" : "#FFB21F";
-  const icon = kind === "me" ? "user" : kind === "client" ? "user" : "car";
-  return L.divIcon({
-    className: "",
-    iconSize: [34, 34],
-    iconAnchor: [17, 34],
-    popupAnchor: [0, -30],
-    html: `<div style="width:34px;height:34px;border-radius:12px 12px 12px 3px;transform:rotate(-45deg);background:${color};display:grid;place-items:center;box-shadow:0 6px 14px rgba(0,0,0,.3);border:2px solid #fff;">
-             <div style="transform:rotate(45deg);color:${kind==="driver"?"#1A1300":"#fff"};display:grid;place-items:center;">${ICON(icon)}</div>
-           </div>`
-  });
-}
-
-window.loadMapAds = async ()=>{
-  initMap();
-  if(!map || !markersLayer) return;
-  // the map is created while its screen may still be hidden; fix tile layout
-  setTimeout(()=> map.invalidateSize(), 60);
-  markersLayer.clearLayers();
-
-  const geo = getGeo();
-  if(geo){
-    L.marker([geo.lat, geo.lng], { icon: mapPin("me") }).addTo(markersLayer).bindPopup("Siz shu yerdasiz");
-    const radius = parseInt(qs("radiusSlider")?.value || "5", 10);
-    L.circle([geo.lat, geo.lng], { radius: radius*1000, color:"#FFB21F", weight:1.5, fillOpacity:.06 }).addTo(markersLayer);
-    map.setView([geo.lat, geo.lng], 12);
-  }else{
-    toast("Yaqin e’lonlar uchun geolokatsiyani yoqing", true);
-  }
-
-  try{
-    const res = await apiFetch(API + "/api/ads");
-    const ads = await res.json();
-    const list = Array.isArray(ads) ? ads : [];
-    const radius = parseInt(qs("radiusSlider")?.value || "5", 10);
-
-    let shown = 0;
-    list.filter(a=>a.lat && a.lng).forEach(a=>{
-      if(geo){
-        const d = distanceKm(geo.lat, geo.lng, a.lat, a.lng);
-        if(d > radius) return;
-      }
-      shown++;
-      L.marker([a.lat,a.lng], { icon: mapPin(a.role === "client" ? "client" : "driver") }).addTo(markersLayer)
-        .bindPopup(`<b>${escapeHtml(a.name||"—")}</b><br>${escapeHtml(a.from||"")} → ${escapeHtml(a.to||"")}<br><b>${escapeHtml(moneyPretty(a.price))}</b> so‘m`);
-    });
-    if(!shown) toast("Bu radiusda e’lon topilmadi");
-  }catch(e){
-    toast("Xaritani yuklab bo‘lmadi", true);
-  }
-};
-
 // =================== PUBLISH AD ===================
 // "25000", "25 000", "25,000", "25.000 so‘m" -> 25000; anything unclear -> null
 function parsePrice(value){
@@ -1492,6 +1423,7 @@ window.publishAd = async ()=>{
     if(!r.ok) return toast(AD_ERRORS[j.error] || "E’lon joylanmadi. Ma’lumotlarni tekshirib, qayta urining.", true);
 
     closeSheet("createAdSheet");
+    rememberPlaces(from, to);
     celebrateAd(from, to);
     qs("ad-from").value="";
     qs("ad-to").value="";
@@ -1521,7 +1453,7 @@ async function renderMyAds(){
     const mine = (Array.isArray(data)?data:[]).filter(a => a.phone === p.phone);
 
     if(mine.length===0){
-      el.innerHTML = emptyState("megaphone", "Sizda hali e’lon yo‘q");
+      el.innerHTML = emptyState("megaphone", "Sizda hali e’lon yo‘q", "E’lon berish", "openSheet('createAdSheet')");
       return;
     }
 
@@ -1881,7 +1813,7 @@ window.loadBookingsPro = async ()=>{
     el.innerHTML = listTitle("calendar", "Bronlarim");
     list.slice(0,10).forEach(b=>{
       const d = document.createElement("div"); d.className="card";
-      d.innerHTML = `<div style="font-weight:900;">${escapeHtml(b.booking_time)}</div><div class="muted small">Haydovchi: ${escapeHtml(b.driver_phone||'—')} · ${escapeHtml(String(b.seats))} joy</div><div class="muted small">${escapeHtml((b.seat_ids || []).map(seatName).join(", "))}</div>`;
+      d.innerHTML = `<div class="strong">${escapeHtml(friendlyTime(b.booking_time))}</div><div class="muted small">Haydovchi: ${escapeHtml(b.driver_phone||'—')} · ${escapeHtml(String(b.seats))} joy</div><div class="muted small">${escapeHtml((b.seat_ids || []).map(seatName).join(", "))}</div>`;
       el.appendChild(d);
     });
   }catch(e){ activityError(el); }
@@ -1901,7 +1833,7 @@ window.loadDriverCalendar = async ()=>{
     el.innerHTML = listTitle("calendar", "Band vaqtlarim");
     list.slice(0,20).forEach(c=>{
       const d = document.createElement("div"); d.className="card";
-      d.innerHTML = `<div>${escapeHtml(c.booking_time)}</div><div class="muted small">${escapeHtml(String(c.seats))} joy · ${escapeHtml(c.status)}</div>`;
+      d.innerHTML = `<div class="strong">${escapeHtml(friendlyTime(c.booking_time))}</div><div class="muted small">${escapeHtml(String(c.seats))} joy · ${escapeHtml(c.status)}</div>`;
       el.appendChild(d);
     });
   }catch(e){ activityError(el); }
@@ -1917,19 +1849,6 @@ window.loadBookingRemindersPreview = async ()=>{
 };
 
 
-
-window.openMapDirections = async (lat, lng, fromPlace, toPlace)=>{
-  try{
-    const q = new URLSearchParams();
-    if(lat && lng){ q.set("lat", String(lat)); q.set("lng", String(lng)); }
-    q.set("from", fromPlace || "");
-    q.set("to", toPlace || "");
-    const r = await apiFetch(API + `/api/maps/deeplink?${q.toString()}`);
-    const j = await r.json();
-    if(!r.ok || !j.ok) throw new Error();
-    window.open(j.google, "_blank");
-  }catch(e){ toast("Map deep link error", true); }
-};
 
 window.createSupportTicket = async ()=>{
   const p = getProfile();
@@ -1999,11 +1918,11 @@ window.replySupportTicket = async (ticketId)=>{
 // =================== ORDERS (Ride Request) ===================
 function orderStatusLabel(st){
   const map = {
-    pending:"Kutilmoqda",
-    offered:"Narx taklifi",
-    accepted:"Qabul qilindi",
+    pending:"Yuborildi",
+    offered:"Taklif keldi",
+    accepted:"Tasdiqlandi",
     on_the_way:"Yo‘lda",
-    done:"Yakunlandi",
+    done:"Yetib keldi",
     canceled:"Bekor qilindi"
   };
   return map[st] || st;
@@ -2053,6 +1972,7 @@ window.createOrder = async ()=>{
     if(!r.ok || !j.ok) throw new Error("order_create_fail");
 
     toast("📦 Buyurtma yuborildi");
+    rememberPlaces(from, to);
     closeSheet("createOrderSheet");
     ["ord-from","ord-to","ord-time","ord-note","ord-price"].forEach(id=>{ if(qs(id)) qs(id).value=""; });
     qs("ord-people").value = "1";
@@ -2072,6 +1992,8 @@ function orderCard(o, p, role){
   const mineDriver = o.driver_phone === p.phone;
   const id = escapeJs(o.id), hid = escapeHtml(o.id);
 
+  // the driver sees the same state from the other side
+  const label = !mineClient && { pending:"Yangi", offered:"Javob kutilmoqda" }[o.status] || orderStatusLabel(o.status);
   let actions = "";
   if(role === "driver" && !mineClient && o.status === "pending"){
     actions += `
@@ -2106,10 +2028,11 @@ function orderCard(o, p, role){
   card.innerHTML = `
     <div class="order-head">
       <div class="strong">${escapeHtml(o.from)} → ${escapeHtml(o.to)}</div>
-      <div class="badge ${orderStatusClass(o.status)}">${escapeHtml(orderStatusLabel(o.status))}</div>
+      <div class="badge ${orderStatusClass(o.status)}">${escapeHtml(label)}</div>
     </div>
+    ${mineClient || mineDriver ? orderSteps(o.status) : ""}
     <div class="order-meta">
-      <div class="badge">${ICON("clock")}${escapeHtml(String(o.ride_time||"").replace("T"," "))}</div>
+      <div class="badge">${ICON("clock")}${escapeHtml(friendlyTime(o.ride_time))}</div>
       ${o.service_kind === "delivery" ? "" : `<div class="badge">${ICON("users")}${escapeHtml(String(o.people_count))} kishi</div>`}
       ${o.service_kind && o.service_kind!=="ride"?`<div class="badge">${o.service_kind==="family"?"Yaqinim uchun":"Posilka"}</div>`:""}
       ${o.desired_price ? `<div class="badge">${ICON("cash")} Taklif: ${escapeHtml(moneyPretty(o.desired_price))} so‘m</div>` : ""}
@@ -2182,7 +2105,9 @@ window.loadOrders = async ()=>{
     updateTripIsland(data,p);
 
     if(!orders.length){
-      listEl.innerHTML = listTitle("route", "Buyurtmalar") + emptyState("box", "Hozircha buyurtma yo‘q");
+      listEl.innerHTML = listTitle("route", "Buyurtmalar") + (role === "driver"
+        ? emptyState("route", "Hozircha buyurtma yo‘q", "Jadvalga qatnov qo‘shish", "openSchedule()")
+        : emptyState("route", "Hali buyurtma bermagansiz", "Taksi buyurtma qilish", "openSheet('createOrderSheet')"));
       return;
     }
 
@@ -2622,6 +2547,7 @@ document.addEventListener("DOMContentLoaded", async ()=>{
 
   initSmart();
   initTravel();
+  initHome();
   await startAuthenticatedApp();
 
 });
@@ -2649,7 +2575,7 @@ function fillRoute(trip, prefix = "ord"){
 function initRideTools(){
   const glass = qs("glassToggle");
   const preference = localStorage.getItem("liquidGlass");
-  glass.checked = preference === null ? !matchMedia("(prefers-reduced-transparency: reduce)").matches : preference === "1";
+  glass.checked = preference === "1"; // off unless chosen: the blur is slow on older phones
   const applyGlass = () => document.documentElement.dataset.glass = glass.checked ? "on" : "off";
   applyGlass();
   glass.onchange = () => {

@@ -213,7 +213,7 @@ async function refreshThreads(photos=false){
 }
 function paintThreads(threads){
   const list = qs("threadList");
-  if(!threads.length) return list.innerHTML = emptyState("chat", "Hali suhbat yo‘q. E’londagi “Yozish” tugmasini bosing.");
+  if(!threads.length) return list.innerHTML = emptyState("chat", "Hali suhbat yo‘q. E’londagi “Yozish” tugmasini bosing.", "E’lonlarni ko‘rish", "nav('home')");
   list.replaceChildren(...threads.map(t => {
     const row = document.createElement("button");
     row.className = "card thread" + (t.unread ? " unread" : "");
