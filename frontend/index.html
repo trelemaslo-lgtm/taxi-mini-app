@@ -63,6 +63,7 @@
     <symbol id="i-phone" viewBox="0 0 24 24"><path d="M5.2 3.5h3.3l1.8 4.5-2.2 1.4a11 11 0 0 0 6.5 6.5l1.4-2.2 4.5 1.8v3.3a1.7 1.7 0 0 1-1.8 1.7A16.2 16.2 0 0 1 3.5 5.3a1.7 1.7 0 0 1 1.7-1.8z"/></symbol>
     <symbol id="i-chat" viewBox="0 0 24 24"><path d="M20.5 11.5a8.5 8.5 0 0 1-12.3 7.6L3.5 20.5l1.4-4.4a8.5 8.5 0 1 1 15.6-4.6z"/><path d="M8.5 11.5h.01M12 11.5h.01M15.5 11.5h.01"/></symbol>
     <symbol id="i-bookmark" viewBox="0 0 24 24"><path d="M6.5 3.5h11v17L12 16.5l-5.5 4z"/></symbol>
+    <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 20s-7.500-4.600-7.500-10.200A4.300 4.300 0 0 1 12 7.200a4.300 4.300 0 0 1 7.500 2.600C19.500 15.400 12 20 12 20z"/></symbol>
     <symbol id="i-like" viewBox="0 0 24 24"><path d="M7.5 10.5v10h-3v-10z"/><path d="m7.5 10.5 3.6-7a2 2 0 0 1 2.5 2.2L13 9.5h5.2a2 2 0 0 1 2 2.4l-1.4 6.6a2.5 2.5 0 0 1-2.4 2H7.5"/></symbol>
     <symbol id="i-flag" viewBox="0 0 24 24"><path d="M5.5 21V4M5.5 4h11l-2 4 2 4h-11"/></symbol>
     <symbol id="i-share" viewBox="0 0 24 24"><circle cx="18" cy="5.5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="18.5" r="2.5"/><path d="m8.2 10.8 7.6-4.1M8.2 13.2l7.6 4.1"/></symbol>
@@ -274,6 +275,11 @@
           <div id="priceTopicList" class="topics"></div>
         </div>
 
+        <div id="homeNews" hidden>
+          <div class="topics-title"><h2 class="section-title">Yangiliklar</h2><button class="link" onclick="openNews()">Hammasi</button></div>
+          <div id="homeNewsList"></div>
+        </div>
+
         <div id="activity" class="activity-head">
           <h2 class="section-title">Faoliyat</h2><button class="icon-btn" aria-label="Faoliyatni yangilash" onclick="showActivity(qs('activitySelect').value)"><svg class="i"><use href="#i-refresh"/></svg></button>
           <select id="activitySelect" aria-label="Faoliyat bo‘limi">
@@ -281,7 +287,6 @@
             <option value="bookingsList">Bronlarim</option>
             <option value="driverCalendarList">Band vaqtlarim</option>
             <option value="topDrivers">Top haydovchilar</option>
-            <option value="newsList">Yangiliklar</option>
             <option value="favoritesList">Saqlanganlar</option>
             <option value="notificationsList">Xabarlar</option>
             <option value="ticketsList">Murojaatlarim</option>
@@ -291,7 +296,6 @@
         <div id="bookingsList" class="cards small-cards"></div>
         <div id="driverCalendarList" class="cards small-cards"></div>
         <div id="topDrivers" class="cards small-cards"></div>
-        <div id="newsList" class="cards small-cards"></div>
         <div id="favoritesList" class="cards small-cards"></div>
         <div id="notificationsList" class="cards small-cards"></div>
         <div id="ticketsList" class="cards small-cards"></div>
@@ -350,6 +354,12 @@
             <div id="mapCards" class="map-cards"></div>
           </div>
         </div>
+      </section>
+
+      <!-- SCREEN: NEWS -->
+      <section id="screen-news" class="screen">
+        <div class="feed-header"><h2 class="section-title">Yangiliklar</h2><button class="icon-btn" onclick="openNews()" aria-label="Yangilash"><svg class="i"><use href="#i-refresh"/></svg></button></div>
+        <div id="newsList"></div>
       </section>
 
       <!-- SCREEN: PARCELS -->
@@ -486,95 +496,74 @@
       <!-- SCREEN: ADMIN -->
       <section id="screen-admin" class="screen">
         <div class="page-head">
-          <button class="icon-btn" onclick="nav('home')" aria-label="Orqaga"><svg class="i"><use href="#i-chev-l"/></svg></button>
-          <div>
-            <h2 class="page-title">Admin panel</h2>
-            <div class="muted small">Faqat admin Telegram ID uchun</div>
-          </div>
-          <button class="icon-btn" onclick="adminRefresh()" aria-label="Yangilash"><svg class="i"><use href="#i-refresh"/></svg></button>
+          <button class="icon-btn" onclick="adminBack()" aria-label="Orqaga"><svg class="i"><use href="#i-chev-l"/></svg></button>
+          <div><h2 class="page-title" id="adminTitle">Admin panel</h2></div>
+          <button class="icon-btn" onclick="openAdmin()" id="adminReload" aria-label="Yangilash"><svg class="i"><use href="#i-refresh"/></svg></button>
         </div>
 
-        <div class="panel">
-          <div class="panel-head"><div class="strong"><svg class="i inline"><use href="#i-route"/></svg> Mavzular</div></div>
-          <div id="adminTopics"></div>
-          <button class="btn primary full" onclick="openTopicEditor()"><svg class="i"><use href="#i-plus"/></svg> Mavzu ochish</button>
+        <div id="adminHome">
+          <div class="admin-hero">
+            <div><b>Boshqaruv markazi</b><p id="adminTodo" role="status">Yuklanmoqda…</p></div>
+            <i id="adminCrown"></i>
+          </div>
+          <div id="adminStats"></div>
+          <h2 class="section-title admin-h">Bo‘limlar</h2>
+          <div id="adminMenu"></div>
+          <h2 class="section-title admin-h">Batafsil</h2>
+          <dl id="opsAnalytics" class="panel"></dl>
         </div>
-        <div class="panel smart-admin"><div class="panel-head"><h2 class="section-title">Hisoblar va xavfsizlik</h2><button class="icon-btn" onclick="loadSmartAdmin()" aria-label="Yangilash"><svg class="i"><use href="#i-refresh"/></svg></button></div>
+
+        <div id="adminIntro" hidden></div>
+        <div data-admin="topics" hidden>
+          <button class="btn primary lg full" onclick="openTopicEditor()"><svg class="i"><use href="#i-plus"/></svg> Mavzu ochish</button>
+          <div id="adminTopics"></div>
+        </div>
+        <div class="smart-admin" data-admin="accounts" hidden>
           <div id="adminBindings"></div><div id="adminSafety"></div>
         </div>
-        <div class="panel">
-          <div class="panel-head"><div class="strong"><svg class="i inline"><use href="#i-chat"/></svg> Botga yozib buyurtma berish</div></div>
-          <div id="adminBot"></div>
+        <div class="panel" id="adminBot" data-admin="bot" hidden></div>
+        <div class="panel" data-admin="vip" hidden>
+          <label class="field"><span>Haydovchi telefoni</span><input id="vip-phone" placeholder="+998..." inputmode="tel" /></label>
+          <label class="field"><span>Necha kun</span><input id="vip-days" placeholder="30" inputmode="numeric" /></label>
+          <button class="btn primary lg full" onclick="adminGrantVip()">VIP berish</button>
         </div>
-        <div class="panel">
-          <div class="panel-head"><div class="strong">Statistika</div></div>
-          <div class="admin-stats" id="adminStats">—</div>
-          <div class="admin-stats muted" id="opsAnalytics">—</div>
+        <div class="panel" data-admin="boost" hidden>
+          <label class="field"><span>E’lon ID</span><input id="boost-ad-id" placeholder="ad_..." /></label>
+          <label class="field"><span>Necha kun</span><input id="boost-days" placeholder="7" inputmode="numeric" /></label>
+          <button class="btn primary lg full" onclick="adminBoostAd()">E’lonni ko‘tarish</button>
         </div>
-
-        <div class="panel">
-          <div class="panel-head"><div class="strong"><svg class="i inline"><use href="#i-gem"/></svg> VIP haydovchi</div></div>
-          <div class="row2">
-            <label class="field"><span>Telefon</span><input id="vip-phone" placeholder="+998..." inputmode="tel" /></label>
-            <label class="field"><span>Kun</span><input id="vip-days" placeholder="30" inputmode="numeric" /></label>
-          </div>
-          <button class="btn primary full" onclick="adminGrantVip()">VIP berish</button>
-        </div>
-
-        <div class="panel">
-          <div class="panel-head"><div class="strong"><svg class="i inline"><use href="#i-megaphone"/></svg> E’lonni ko‘tarish</div></div>
-          <div class="row2">
-            <label class="field"><span>E’lon ID</span><input id="boost-ad-id" placeholder="ad_id" /></label>
-            <label class="field"><span>Kun</span><input id="boost-days" placeholder="7" inputmode="numeric" /></label>
-          </div>
-          <button class="btn primary full" onclick="adminBoostAd()">Boost yoqish</button>
-        </div>
-
-        <div class="panel">
-          <div class="panel-head"><div class="strong"><svg class="i inline"><use href="#i-ticket"/></svg> Promo kod</div></div>
+        <div class="panel" data-admin="promo" hidden>
           <label class="field"><span>Kod</span><input id="promo-code" placeholder="WELCOME10" autocapitalize="characters" /></label>
           <div class="row2">
             <label class="field"><span>Chegirma %</span><input id="promo-discount" placeholder="10" inputmode="numeric" /></label>
-            <label class="field"><span>Limit</span><input id="promo-uses" placeholder="100" inputmode="numeric" /></label>
+            <label class="field"><span>Necha marta</span><input id="promo-uses" placeholder="100" inputmode="numeric" /></label>
           </div>
-          <button class="btn primary full" onclick="adminCreatePromo()">Promo yaratish</button>
+          <button class="btn primary lg full" onclick="adminCreatePromo()">Promo yaratish</button>
         </div>
-
-        <div class="panel">
-          <div class="panel-head"><div class="strong"><svg class="i inline"><use href="#i-flame"/></svg> Kun taklifi</div></div>
+        <div class="panel" data-admin="deal" hidden>
           <label class="field"><span>Sarlavha</span><input id="deal-title" placeholder="Kun taklifi" /></label>
           <label class="field"><span>Matn</span><input id="deal-body" placeholder="Bugun VIP -20%" /></label>
-          <button class="btn primary full" onclick="adminSetDailyDeal()">Saqlash</button>
+          <button class="btn primary lg full" onclick="adminSetDailyDeal()">Saqlash</button>
         </div>
-
-        <div class="panel">
-          <div class="panel-head"><div class="strong"><svg class="i inline"><use href="#i-news"/></svg> Yangilik</div></div>
-          <label class="field"><span>Sarlavha</span><input id="adminNewsTitle" placeholder="Yangilik sarlavhasi" /></label>
-          <label class="field"><span>Matn</span><input id="adminNewsBody" placeholder="Yangilik matni" /></label>
-          <button class="btn primary full" onclick="adminPostNews()">E’lon qilish</button>
+        <div data-admin="news" hidden><div class="panel">
+          <label class="field"><span>Sarlavha</span><input id="adminNewsTitle" maxlength="120" placeholder="Yangilik sarlavhasi" /></label>
+          <label class="field"><span>Matn</span><textarea id="adminNewsBody" rows="4" maxlength="3000" placeholder="Yangilik matni"></textarea></label>
+          <label class="field file-field"><span>Rasm (ixtiyoriy)</span><span class="file-pick"><svg class="i"><use href="#i-image"/></svg> Rasm tanlash</span><input id="adminNewsPhoto" type="file" accept="image/*" /></label>
+          <button class="btn primary lg full" id="adminNewsSend" onclick="adminPostNews()">Yangilikni chiqarish</button>
         </div>
-
-        <div class="panel">
-          <div class="panel-head"><div class="strong"><svg class="i inline"><use href="#i-shield"/></svg> Haydovchini tasdiqlash</div></div>
-          <label class="field"><span>Telefon</span><input id="verify-phone" placeholder="+998..." inputmode="tel" /></label>
-          <div class="row2">
-            <button class="btn primary" onclick="adminVerifyDriver(1)">Tasdiqlash</button>
-            <button class="btn danger" onclick="adminVerifyDriver(0)">Bekor qilish</button>
-          </div>
+        <div id="adminNewsList"></div></div>
+        <div class="panel" data-admin="banner" hidden>
+          <div id="adminBannerNow"></div>
+          <label class="field file-field"><span>Yangi banner (tik rasm yaxshi ko‘rinadi)</span><span class="file-pick"><svg class="i"><use href="#i-image"/></svg> Rasm tanlash</span><input id="adminBannerPhoto" type="file" accept="image/*" /></label>
+          <button class="btn primary lg full" id="adminBannerSend" onclick="adminSaveBanner(false)">Bannerni saqlash</button>
+          <button class="btn danger full" id="adminBannerRemove" onclick="adminSaveBanner(true)" hidden>Bannerni olib tashlash</button>
         </div>
-
-        <div class="panel">
-          <div class="panel-head">
-            <div class="strong"><svg class="i inline"><use href="#i-headset"/></svg> Murojaatlar</div>
-            <button class="btn sm" onclick="loadSupportTicketsAdmin()"><svg class="i"><use href="#i-refresh"/></svg> Yuklash</button>
-          </div>
-          <div id="adminTickets" class="cards small-cards"></div>
+        <div class="panel" data-admin="verify" hidden>
+          <label class="field"><span>Haydovchi telefoni</span><input id="verify-phone" placeholder="+998..." inputmode="tel" /></label>
+          <button class="btn primary lg full" onclick="adminVerifyDriver(1)">Tasdiqlash</button>
+          <button class="btn danger full" onclick="adminVerifyDriver(0)">Tasdiqni olib tashlash</button>
         </div>
-
-        <div class="row2">
-          <button class="btn" onclick="openSheet('donateSheet')"><svg class="i"><use href="#i-gift"/></svg> Donat</button>
-          <button class="btn danger" onclick="adminClearAll()"><svg class="i"><use href="#i-trash"/></svg> Tozalash</button>
-        </div>
+        <div data-admin="tickets" hidden><div id="adminTickets" class="cards small-cards"></div></div>
       </section>
 
     </main>
@@ -608,6 +597,11 @@
 
   </div>
 
+
+  <div id="banner" role="dialog" aria-label="E’lon">
+    <div class="banner-card"><img id="bannerImage" alt="Reklama banneri"><i></i></div>
+    <button class="icon-btn" onclick="closeBanner()" aria-label="Yopish"><svg class="i"><use href="#i-x"/></svg></button>
+  </div>
 
   <!-- ============== SHEETS ============== -->
 
@@ -1130,6 +1124,8 @@
   <script defer src="./map.js"></script>
   <script defer src="./home.js"></script>
   <script defer src="./topics.js"></script>
+  <script defer src="./admin.js"></script>
+  <script defer src="./news.js"></script>
   <script defer src="./motion.js"></script>
 </body>
 </html>

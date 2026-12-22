@@ -70,6 +70,7 @@ async function startAuthenticatedApp(){
     if(fullName)qs("p-name").value=fullName;
     updateHeroName();
     syncPublicProfile();
+    showBanner();
     if(getProfile()){if(!openFromLink())await nav("home");}
     else showScreen("screen-role");
     checkAdmin();
@@ -307,7 +308,8 @@ async function loadSmartAdmin(){
       approve.onclick=async()=>{approve.disabled=true;const r=await adminFetch(API+"/api/admin/accounts/approve",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({telegram_id:item.telegram_id,phone:item.phone,driver_allowed:select.value==="driver"})});toast(r.ok?"Hisob tasdiqlandi":"Hisob bog‘lanmadi",!r.ok);loadSmartAdmin();};
       row.append(text,select,check,approve);binds.append(row);
     }
-    if(!bj.requests.length)binds.textContent="Yangi hisob so‘rovlari yo‘q";
+    if(!bj.requests.length)binds.innerHTML=emptyState("users","Yangi hisob so‘rovi yo‘q");
+    setAdminWaiting("accounts",bj.requests.length+aj.alerts.filter(x=>!x.acknowledged_at).length);
     for(const item of aj.alerts){
       const row=document.createElement("div");row.className="card";
       const text=document.createElement("div");text.textContent=item.actor_phone+" · "+item.message+" · "+new Date(item.created_at*1000).toLocaleString();
@@ -320,7 +322,7 @@ async function loadSmartAdmin(){
       }
       alerts.append(row);
     }
-    if(!aj.alerts.length)alerts.textContent="Xavfsizlik xabarlari yo‘q";
+    if(!aj.alerts.length)alerts.innerHTML=emptyState("shield","Xavfsizlik xabari yo‘q");
   }catch{binds.textContent="Admin ma’lumotlari yuklanmadi";alerts.textContent="";}
 }
 function initSmart(){

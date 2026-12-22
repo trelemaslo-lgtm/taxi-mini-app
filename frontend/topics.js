@@ -1,6 +1,6 @@
 /* Topics: ads live inside them, the ad form starts from one, and an admin creates them. */
 const TOPIC_COLORS = { blue:"Ko‘k", teal:"Moviy", green:"Yashil", accent:"Sariq", amber:"To‘q sariq", red:"Qizil", pink:"Pushti", violet:"Binafsha", slate:"Kulrang" };
-const TOPIC_EMOJI = ["🚕","🚗","🚙","🚐","🚌","🚚","🏙️","🕌","🏔️","🌆","🌙","☀️","⭐","🔥","⚡","💎","💰","💵","🎯","📍","🧭","🛣️","📦","🎓","🏥","✈️","🚆","❄️"];
+const TOPIC_EMOJI = ["🚕","🚗","🚙","🏎️","🚐","🚌","🚚","🏍️","🛵","🚆","✈️","🚀","🕌","🏙️","🌆","🌃","🏰","🏔️","🌉","🏡","⛽","🎓","🏥","📦","⭐","🔥","⚡","💎","👑","💰","🎁","🎯","📍","🧭","🌈","❄️"];
 // For ads whose topic an admin has removed; they expire within the hour.
 const OTHER_TOPIC = { id:"other", kind:"route", name:"Boshqa e’lonlar", emoji:"📌", color:"slate", from:"", to:"", price:0 };
 let TOPICS = null, openTopicId = "";
@@ -16,8 +16,18 @@ async function loadTopics(){
 }
 
 // =================== TILES ===================
+// Phones draw their own flat emoji, so the 3D set (Microsoft Fluent Emoji, MIT) comes from the CDN.
+function emojiArt(emoji){
+  const code = [...emoji].map(c => c.codePointAt(0).toString(16).padStart(4, "0")).join("-");
+  return `<img src="https://cdn.jsdelivr.net/npm/@lobehub/fluent-emoji-3d@1.1.0/assets/${code}.webp" alt="${escapeHtml(emoji)}" crossorigin="anonymous" draggable="false" onerror="emojiMissing(this)">`;
+}
+// Some emoji are filed under their "-fe0f" spelling; without a picture the phone's own emoji is shown.
+window.emojiMissing = img => {
+  if(img.src.includes("fe0f")) img.replaceWith(img.alt);
+  else img.src = img.src.replace(".webp", "-fe0f.webp");
+};
 function topicIcon(topic){
-  return `<span class="topic-ico"><i>${escapeHtml(topic.emoji)}</i></span>`;
+  return `<span class="topic-ico"><i>${emojiArt(topic.emoji)}</i></span>`;
 }
 function topicTile(topic, facts = ""){
   const tile = document.createElement("button");
@@ -228,7 +238,7 @@ function paintTopicEditor(){
   document.querySelectorAll("#topKinds button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.kind === d.kind)));
   qs("topRoute").hidden = d.kind !== "route";
   qs("topPrice").hidden = d.kind !== "price";
-  document.querySelectorAll("#topEmoji button").forEach(b => b.setAttribute("aria-pressed", String(b.textContent === d.emoji)));
+  document.querySelectorAll("#topEmoji button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.emoji === d.emoji)));
   document.querySelectorAll("#topColors button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.color === d.color)));
   const tile = topicTile({ ...d, name:topicDraftName() || "Mavzu nomi", price:parsePrice(qs("top-price").value) || 0 });
   const preview = qs("topPreview"), look = d.emoji + d.color;
@@ -277,7 +287,9 @@ function initTopics(){
   document.querySelectorAll("#topKinds button").forEach(b => b.onclick = ()=> choose(()=> topicDraft.kind = b.dataset.kind));
   qs("topEmoji").replaceChildren(...TOPIC_EMOJI.map(e => {
     const b = document.createElement("button");
-    b.textContent = e;
+    b.dataset.emoji = e;
+    b.setAttribute("aria-label", e);
+    b.innerHTML = emojiArt(e);
     b.onclick = ()=> choose(()=>{ topicDraft.emoji = e; qs("top-emoji").value = ""; });
     return b;
   }));
