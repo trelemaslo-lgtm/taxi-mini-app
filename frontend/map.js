@@ -146,7 +146,7 @@ window.loadMapAds = async ()=>{
     const res = await apiFetch(API + "/api/ads");
     const ads = await res.json();
     if(!res.ok || !Array.isArray(ads)) throw new Error("ads_unavailable");
-    currentAds = ads;
+    currentAds = liveAds(ads);
   }catch(e){
     if(ask !== mapAsked) return;
     if(!currentAds) return strip.innerHTML = emptyState("alert", "E’lonlar yuklanmadi", "Qayta urinish", "loadMapAds()");

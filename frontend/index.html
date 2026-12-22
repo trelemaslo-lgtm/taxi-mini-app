@@ -693,6 +693,7 @@
             <button class="ad-opt" data-n="4">4</button>
           </div>
           <input type="hidden" id="ad-seats">
+          <button class="ad-opt" id="adMail" aria-pressed="false"><svg class="i"><use href="#i-box"/></svg><span><b id="adMailText">Pochta olaman</b><small id="adMailHint"></small></span></button>
         </div>
 
         <label class="field" id="adPhoneField">
@@ -916,22 +917,21 @@
         </div>
         <div class="ad-opts three" id="parSizes"></div>
         <label class="field"><span>Nima yuboryapsiz</span><input id="par-item" maxlength="80" placeholder="Hujjatlar" /></label>
+        <label class="field"><span>Qabul qiluvchi telefoni</span><input id="par-phone" type="tel" inputmode="tel" maxlength="25" placeholder="+998..." /></label>
+        <label class="field"><span>Narx taklifi (so‘m)</span><input id="par-price" inputmode="numeric" placeholder="Ixtiyoriy" /></label>
+        <details id="parMore"><summary>Rasm, vaqt va izoh (ixtiyoriy)<svg class="i"><use href="#i-chev-r"/></svg></summary><div class="form-grid">
         <label class="field file-field">
-          <span>Rasmi (haydovchilar ko‘radi)</span>
+          <span>Rasmi (hamma ko‘radi)</span>
           <span class="file-pick"><svg class="i"><use href="#i-image"/></svg> Qurilmadan tanlash</span>
           <input id="par-photo" type="file" accept="image/*" />
         </label>
         <div class="row2">
           <label class="field"><span>Vaqt</span><input id="par-time" type="datetime-local" /></label>
-          <label class="field"><span>Narx taklifi</span><input id="par-price" inputmode="numeric" placeholder="Ixtiyoriy" /></label>
-        </div>
-        <div class="row2">
           <label class="field"><span>Kim qabul qiladi</span><input id="par-name" maxlength="80" placeholder="Ismi" /></label>
-          <label class="field"><span>Uning telefoni</span><input id="par-phone" inputmode="tel" maxlength="25" placeholder="+998..." /></label>
         </div>
         <label class="field"><span>Izoh</span><input id="par-note" maxlength="300" placeholder="Ehtiyot bo‘ling, sinadi" /></label>
-        <label class="seat-enable"><input type="checkbox" id="par-consent"> Qabul qiluvchi raqami berilishiga rozi</label>
-        <p class="hint">Qabul qiluvchi ismi, raqami va izoh faqat siz kelishgan haydovchiga ko‘rinadi.</p>
+        </div></details>
+        <p class="hint">E’lon qilib, qabul qiluvchi roziligini tasdiqlaysiz. Uning raqamini faqat siz kelishgan odam ko‘radi.</p>
         <button class="btn primary lg full" id="sendParcel" onclick="sendParcel()"><svg class="i"><use href="#i-send"/></svg> E’lon qilish</button>
       </div>
     </div>

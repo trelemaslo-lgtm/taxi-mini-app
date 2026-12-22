@@ -26,7 +26,7 @@ let parcelSize = "small", parcelsAsked = 0;
 window.openParcels = ()=>{
   if(!getProfile()) return;
   setActiveNav("");
-  qs("parcelsHint").textContent = "Yo‘lingizdagi posilkani qabul qiling yoki o‘zingiznikini yuboring. Qabul qiluvchi ma’lumoti kelishgach ko‘rinadi.";
+  qs("parcelsHint").textContent = "Yo‘lingizdagi posilkani oling yoki o‘zingiznikini yuboring.";
   qs("parcelList").innerHTML = `<div class="skeleton"></div>`;
   showScreen("screen-parcels");
   return loadParcels();
@@ -37,7 +37,7 @@ window.loadParcels = async ()=>{
   try{
     const r = await apiFetch(API + "/api/parcels");
     if(!r.ok) throw Error();
-    const { parcels } = await r.json();
+    const parcels = (await r.json()).parcels.filter(o => !oldOrder(o, p.phone));
     if(ask !== parcelsAsked) return;
     if(!parcels.length) return list.innerHTML = emptyState("box", "Hozircha posilka yo‘q", "Posilka yuborish", "openSheet('parcelSheet')");
     list.replaceChildren();
@@ -54,17 +54,11 @@ function parcelInfo(parcel){
 }
 window.sendParcel = async ()=>{
   const v = id => qs("par-" + id).value.trim(), button = qs("sendParcel"), price = parsePrice(v("price"));
-  if(!v("from") || !v("to") || !v("time")) return toast("Yo‘nalish va vaqtni kiriting", true);
-  if(!futureTime(v("time"))) return;
+  if(!v("from") || !v("to")) return toast("Qayerdan va qayerga ekanini kiriting", true);
+  if(v("time") && !futureTime(v("time"))) return;
   if(!v("item")) return toast("Nima yuborayotganingizni yozing", true);
-  if(!v("name") || v("phone").replace(/\D/g, "").length < 7) return toast("Qabul qiluvchi ismi va telefonini kiriting", true);
+  if(v("phone").replace(/\D/g, "").length < 7) return toast("Qabul qiluvchi telefonini kiriting", true);
   if(v("price") && !price) return toast("Narxni tekshiring", true);
-  if(!qs("par-consent").checked){
-    const row = qs("par-consent").parentNode;
-    row.scrollIntoView({ block:"center" });
-    if(!calmMotion.matches) row.animate?.({ transform:["none","translateX(-6px)","translateX(6px)","none"] }, { duration:320 });
-    return toast("Qabul qiluvchi roziligini belgilang", true);
-  }
   button.disabled = true;
   try{
     const file = qs("par-photo").files[0];
@@ -75,7 +69,6 @@ window.sendParcel = async ()=>{
     closeSheet("parcelSheet");
     rememberPlaces(v("from"), v("to"));
     for(const id of ["from","to","time","item","name","phone","price","note","photo"]) qs("par-" + id).value = "";
-    qs("par-consent").checked = false;
     qs("par-photo").dispatchEvent(new Event("change", { bubbles:true }));
     playSfx("publish");
     toast("Posilka e’lon qilindi");
