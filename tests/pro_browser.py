@@ -409,7 +409,7 @@ with tempfile.TemporaryDirectory() as folder:
         passenger.keyboard.press("Escape")
         for width in (320,375,390,430,768):
             passenger.set_viewport_size({"width":width,"height":750})
-            for sheet in ("createAdSheet","radarSheet","placesSheet","createOrderSheet","bookingSheet","matchSheet","smartRideSheet","callSheet","parcelSheet","scheduleSheet","moreSheet","cardMenuSheet","introSheet","topicSheet"):
+            for sheet in ("createAdSheet","radarSheet","placesSheet","createOrderSheet","bookingSheet","matchSheet","smartRideSheet","callSheet","parcelSheet","scheduleSheet","moreSheet","cardMenuSheet","introSheet","topicSheet","donateSheet"):
                 passenger.evaluate("id=>openSheet(id)",sheet)
                 passenger.wait_for_timeout(120)
                 assert passenger.evaluate("document.documentElement.scrollWidth") == width
@@ -507,7 +507,7 @@ with tempfile.TemporaryDirectory() as folder:
         assert admin.locator("#adminTopics").is_hidden()
         assert "yo‘q" in admin.inner_text("#adminTodo") or "kutmoqda" in admin.inner_text("#adminTodo")
         shot(admin,"admin_home")
-        for section in ("accounts","tickets","verify","bot","news","banner","vip","boost","promo","deal","topics"):
+        for section in ("accounts","tickets","verify","bot","news","banner","vip","boost","promo","deal","donate","topics"):
             admin.click(f"#adminMenu [data-id={section}]")
             assert admin.locator("#screen-admin [data-admin]:not([hidden])").count()==1 and admin.locator("#adminHome").is_hidden()
             for width in (320,375):
@@ -550,6 +550,41 @@ with tempfile.TemporaryDirectory() as folder:
         shot(reader,"news")
         reader.locator("#newsList .news-like").click()
         reader.locator("#newsList .news-like[aria-pressed=false]",has_text="0").wait_for()
+        # Donations open once an admin enters a card, and count when the admin has seen the money.
+        reader.evaluate("openDonate()")
+        reader.locator("#donateState",has_text="ochilmagan").wait_for()
+        assert reader.locator("#donateForm").is_hidden() and reader.locator("#donateState button").count()==0
+        reader.keyboard.press("Escape")
+        admin.click("#adminMenu [data-id=donate]")
+        admin.locator("#donCard").press_sequentially("8600000000000000")
+        assert admin.input_value("#donCard")=="8600 0000 0000 0000"
+        admin.fill("#donHolder","ALI VALIYEV");admin.fill("#donGoal","100 000")
+        admin.click("#donSave");admin.locator(".toast",has_text="Karta saqlandi").first.wait_for()
+        reader.evaluate("openDonate()")
+        reader.locator("#donateCard",has_text="8600 0000 0000 0000").wait_for()
+        shot(reader,"donate")
+        for width in (320,375):
+            reader.set_viewport_size({"width":width,"height":812})
+            assert reader.evaluate("()=>{const e=document.querySelector('.open .sheet-body'),c=qs('donateCard');return e.scrollWidth<=e.clientWidth+1&&c.scrollWidth<=c.clientWidth+1}"),width
+        reader.fill("#donateCustom","35 000")
+        assert "35 000" in reader.inner_text("#donateHint") and reader.locator("#donateAmounts [aria-pressed=true]").count()==0
+        reader.click("#donateAmounts [data-amount='50000']")
+        assert reader.input_value("#donateCustom")=="" and "50 000" in reader.inner_text("#donateHint")
+        reader.fill("#donateMessage","Omad!")
+        reader.once("dialog",lambda d:d.accept());reader.click("#sendDonate")
+        reader.locator("#donateMineList .badge.warn").wait_for()
+        assert reader.locator("#donateTop").is_hidden()
+        admin.click("#adminReload");admin.locator("#adminMenu [data-id=donate] em",has_text="1").wait_for()
+        assert "1 ta donat" in admin.inner_text("#adminTodo")
+        admin.click("#adminMenu [data-id=donate]");admin.locator("#adminClaims .claim",has_text="Omad!").wait_for()
+        shot(admin,"admin_donate")
+        admin.once("dialog",lambda d:d.accept());admin.click("#adminClaims .btn.primary")
+        admin.locator("#adminClaims .empty").wait_for()
+        admin.click("#screen-admin [aria-label=Orqaga]")
+        reader.evaluate("loadDonate()")
+        reader.locator("#donateMineList .badge.ok").wait_for()
+        assert "50%" in reader.inner_text("#donateGoal") and "(siz)" in reader.inner_text("#donateTopList")
+        reader.locator("#donateTop").scroll_into_view_if_needed();shot(reader,"donate_done")
         reader.close()
         admin.click("#adminMenu [data-id=topics]")
         admin.locator("#adminTopics .topic-row").nth(2).wait_for()

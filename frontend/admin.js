@@ -11,7 +11,7 @@ const ADMIN_SECTIONS = {
   boost: ["🚀", "violet", "E’lonni ko‘tarish", "Tanlangan e’lon ro‘yxatda yuqoriga chiqadi."],
   promo: ["🎁", "pink", "Promo kod", "Yo‘lovchilar uchun chegirma kodi."],
   deal: ["🔥", "red", "Kun taklifi", "Bugungi taklif matni."],
-  donate: ["💰", "accent", "Donat", ""],
+  donate: ["💝", "pink", "Donat", "Pul kartangizga tushganini tekshirib tasdiqlang."],
 };
 const adminWaiting = {};
 let adminSection = "";
@@ -24,6 +24,7 @@ function openAdmin(){
   loadAdminTopics();
   loadAdminNews();
   loadAdminBanner();
+  loadAdminDonate();
 }
 function showAdminSection(id){
   const [emoji, color, name, about] = ADMIN_SECTIONS[id] || [];
@@ -46,9 +47,9 @@ function setAdminWaiting(id, count){
   const badge = document.querySelector(`#adminMenu [data-id="${id}"] em`);
   badge.hidden = !count;
   badge.textContent = count > 99 ? "99+" : count;
-  const { accounts = 0, tickets = 0 } = adminWaiting;
-  const todo = [accounts && `${accounts} ta hisob yoki xavfsizlik xabari`, tickets && `${tickets} ta murojaat`].filter(Boolean);
-  qs("adminTodo").textContent = todo.length ? todo.join(" va ") + " sizni kutmoqda" : "Kutayotgan ish yo‘q";
+  const { accounts = 0, tickets = 0, donate = 0 } = adminWaiting;
+  const todo = [accounts && `${accounts} ta hisob yoki xavfsizlik xabari`, tickets && `${tickets} ta murojaat`, donate && `${donate} ta donat`].filter(Boolean);
+  qs("adminTodo").textContent = todo.length ? todo.join(", ") + " sizni kutmoqda" : "Kutayotgan ish yo‘q";
 }
 
 window.adminRefresh = async ()=>{
@@ -91,7 +92,6 @@ function initAdmin(){
     tile.innerHTML = `<em hidden></em><i>${emojiArt(emoji)}</i><span>${name}</span>`;
     tile.onclick = ()=>{
       triggerHaptic("light");
-      if(id === "donate") return openSheet("donateSheet");
       playSfx("swipe");
       showAdminSection(id);
     };

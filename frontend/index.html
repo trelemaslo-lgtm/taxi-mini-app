@@ -462,7 +462,7 @@
             <span class="row-text">Promo kod</span>
             <svg class="i row-go"><use href="#i-chev-r"/></svg>
           </button>
-          <button class="list-row" onclick="openSheet('donateSheet')">
+          <button class="list-row" onclick="openDonate()">
             <span class="row-ico green"><svg class="i"><use href="#i-gift"/></svg></span>
             <span class="row-text">Loyihani qo‘llab-quvvatlash</span>
             <svg class="i row-go"><use href="#i-chev-r"/></svg>
@@ -552,6 +552,17 @@
           <button class="btn primary lg full" id="adminNewsSend" onclick="adminPostNews()">Yangilikni chiqarish</button>
         </div>
         <div id="adminNewsList"></div></div>
+        <div data-admin="donate" hidden>
+          <div id="adminClaims" class="cards"></div>
+          <div class="panel">
+            <div class="strong">Donat kartasi</div>
+            <p class="hint">Karta raqami va egasining ismi ilovadagi hammaga ko‘rinadi. Muddati va CVV kodini hech qayerga yozmang.</p>
+            <label class="field"><span>Karta raqami</span><input id="donCard" inputmode="numeric" autocomplete="off" placeholder="0000 0000 0000 0000" /></label>
+            <label class="field"><span>Karta egasi</span><input id="donHolder" maxlength="60" autocomplete="off" placeholder="Ism familiya" /></label>
+            <label class="field"><span>Oylik maqsad, so‘m (ixtiyoriy)</span><input id="donGoal" inputmode="numeric" placeholder="1 000 000" /></label>
+            <button class="btn primary lg full" id="donSave" onclick="saveDonateCard()">Saqlash</button>
+          </div>
+        </div>
         <div class="panel" data-admin="banner" hidden>
           <div id="adminBannerNow"></div>
           <label class="field file-field"><span>Yangi banner (tik rasm yaxshi ko‘rinadi)</span><span class="file-pick"><svg class="i"><use href="#i-image"/></svg> Rasm tanlash</span><input id="adminBannerPhoto" type="file" accept="image/*" /></label>
@@ -969,13 +980,24 @@
     <div class="bottom-sheet" onclick="event.stopPropagation()">
       <div class="sheet-grip"></div>
       <div class="sheet-head">
-        <div class="sheet-head-title">Qo‘llab-quvvatlash</div>
+        <div class="sheet-head-title">Loyihaga yordam</div>
         <button class="icon-btn" onclick="closeSheet('donateSheet')" aria-label="Yopish"><svg class="i"><use href="#i-x"/></svg></button>
       </div>
       <div class="sheet-body form-grid">
-        <label class="field"><span>Telefon</span><input id="donate-phone" placeholder="+998..." inputmode="tel" /></label>
-        <label class="field"><span>Miqdor (so‘m)</span><input id="donate-amount" placeholder="10000" inputmode="numeric" /></label>
-        <button class="btn primary lg full" onclick="sendDonate()"><svg class="i"><use href="#i-gift"/></svg> Yuborish</button>
+        <div class="donate-hero"><i id="donateArt"></i><div><b>Ilovani birga rivojlantiramiz</b><p>Donat server va yangi imkoniyatlarga sarflanadi.</p></div></div>
+        <div id="donateGoal" hidden></div>
+        <div id="donateState"><div class="skeleton"></div></div>
+        <div id="donateForm" class="form-grid" hidden>
+          <div id="donateAmounts" role="group" aria-label="Donat miqdori"></div>
+          <label class="field"><span>Boshqa miqdor (so‘m)</span><input id="donateCustom" inputmode="numeric" maxlength="13" placeholder="Masalan: 35 000" /></label>
+          <div class="donate-card"><span>Karta raqami</span><b id="donateCard"></b><div><span id="donateHolder"></span><button onclick="copyDonateCard()">Nusxalash</button></div></div>
+          <p class="hint" id="donateHint" role="status"></p>
+          <label class="field"><span>Tilak (ixtiyoriy)</span><input id="donateMessage" maxlength="200" placeholder="Omad!" /></label>
+          <label class="seat-enable"><input type="checkbox" id="donateHidden"> Ismim ro‘yxatda ko‘rinmasin</label>
+          <button class="btn primary lg full" id="sendDonate" onclick="sendDonate()"><svg class="i"><use href="#i-check"/></svg> Pulni o‘tkazdim</button>
+        </div>
+        <div id="donateMine" hidden><h3>Mening donatlarim</h3><ul id="donateMineList"></ul></div>
+        <div id="donateTop" hidden><h3>Eng saxiy insonlar</h3><ol id="donateTopList"></ol></div>
       </div>
     </div>
   </div>
@@ -1126,6 +1148,7 @@
   <script defer src="./topics.js"></script>
   <script defer src="./admin.js"></script>
   <script defer src="./news.js"></script>
+  <script defer src="./donate.js"></script>
   <script defer src="./motion.js"></script>
 </body>
 </html>

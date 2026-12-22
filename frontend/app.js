@@ -2368,26 +2368,6 @@ window.adminSetDailyDeal = async ()=>{
   }
 };
 
-window.sendDonate = async ()=>{
-  const phone = qs("donate-phone")?.value.trim() || (getProfile()?.phone || "");
-  const amount = parseFloat(qs("donate-amount")?.value || "0");
-  if(amount <= 0) return toast("Donate miqdori noto‘g‘ri", true);
-  try{
-    const r = await apiFetch(API + "/api/donate", {
-      method:"POST",
-      headers:{"Content-Type":"application/json"},
-      body: JSON.stringify({ phone, amount })
-    });
-    const j = await r.json();
-    if(!r.ok || !j.ok) throw new Error("donate_fail");
-    toast("💰 Donate yuborildi");
-    closeSheet("donateSheet");
-    await adminRefresh();
-  }catch(e){
-    toast("Donate error", true);
-  }
-};
-
 window.applyPromoCode = async ()=>{
   const code = qs("promo-apply-code")?.value.trim();
   if(!code) return toast("Promo code kiriting", true);
@@ -2510,6 +2490,7 @@ document.addEventListener("DOMContentLoaded", async ()=>{
   initHome();
   initTopics();
   initAdmin();
+  initDonate();
   await startAuthenticatedApp();
 
 });

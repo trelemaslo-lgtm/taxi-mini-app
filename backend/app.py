@@ -14,6 +14,7 @@ import social
 import travel
 import topics
 import news
+import donate
 import bot
 import logging
 import math
@@ -110,7 +111,7 @@ ACTOR_FIELDS = {
     "api_ads_create":"phone", "api_ads_update":"phone", "api_ads_seats":"phone", "api_ads_delete":"phone",
     "api_orders_create":"client_phone","api_orders_respond":"driver_phone",
     "api_offer_decision":"client_phone","api_orders_status":"actor_phone","api_orders_cancel":"actor_phone",
-    "api_donate":"phone","api_orders_rate":"actor_phone","api_favorites_toggle":"user_phone",
+    "api_orders_rate":"actor_phone","api_favorites_toggle":"user_phone",
     "api_reports_create":"reporter_phone","api_booking_create":"client_phone",
     "api_route_subscribe":"user_phone","api_support_ticket_create":"user_phone"
 }
@@ -121,7 +122,7 @@ QUERY_FIELDS = {
 }
 PATH_FIELDS = {"api_user_stats","api_driver_availability","api_driver_calendar"}
 BOUND_READS = {"api_topics_list","api_ads_list","api_ads_get","api_driver_of_week","api_daily_deal_get",
-    "api_top_drivers","api_driver_profile","api_driver_reviews","api_news_list","api_news_like","api_banner_get",
+    "api_top_drivers","api_driver_profile","api_driver_reviews","api_news_list","api_news_like","api_banner_get","api_donate","api_donate_overview",
     "api_payment_providers","api_maps_deeplink","api_ads_view","api_ads_like",
     "api_promo_apply","api_ws_ticket","api_account_notify","api_smart_ride","api_smart_location",
     "api_smart_alert","api_smart_match","api_mark_notifications","api_smart_pin_reset",
@@ -877,14 +878,36 @@ def api_promo_apply():
     return jsonify({"ok": True, "promo": row})
 
 
+@app.get("/api/donate")
+def api_donate_overview():
+    return jsonify({"ok": True, **donate.overview(g.account["phone"])})
+
+
 @app.post("/api/donate")
 def api_donate():
-    data = request.get_json(force=True) or {}
-    phone = str(data.get("phone", "")).strip()
-    amount = float(data.get("amount", 0) or 0)
-    if amount <= 0:
-        return jsonify({"ok": False, "error": "invalid_amount"}), 400
-    return jsonify(ok=False,error="payment_not_integrated"),503
+    if not donate.claim(g.account["phone"], request.get_json(force=True) or {}, configured_admin_ids()):
+        return jsonify({"ok": False, "error": "too_many"}), 409
+    return jsonify({"ok": True})
+
+
+@app.get("/api/admin/donate")
+def api_donate_admin():
+    return jsonify({"ok": True, "card": donate.card(), "claims": donate.waiting()})
+
+
+@app.post("/api/admin/donate")
+def api_donate_card():
+    donate.set_card(request.get_json(force=True) or {})
+    return jsonify({"ok": True})
+
+
+@app.post("/api/admin/donate/<claim_id>")
+def api_donate_decide(claim_id):
+    confirmed = (request.get_json(force=True) or {}).get("confirmed")
+    if type(confirmed) is not bool:
+        return jsonify({"ok": False, "error": "invalid_input"}), 400
+    ok = donate.decide(claim_id, confirmed)
+    return jsonify({"ok": ok}), 200 if ok else 409
 
 
 @app.get("/api/driver-of-week")

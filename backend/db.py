@@ -343,12 +343,14 @@ def init_db() -> None:
     import travel
     import topics
     import news
+    import donate
     import bot
     smart.init()
     social.init()
     travel.init()
     topics.init()
     news.init()
+    donate.init()
     bot.init()
 
 
